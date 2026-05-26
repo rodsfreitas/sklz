@@ -14,6 +14,12 @@ module Target =
         | Claude -> "claude"
         | Codex -> "codex"
 
+    let tryParse (s: string) =
+        match s.ToLowerInvariant() with
+        | "claude" -> Some Claude
+        | "codex" -> Some Codex
+        | _ -> None
+
 type SyncStrategy =
     | Copy
     | Symlink
