@@ -1,4 +1,4 @@
-module Sksync.Domain
+module Sklz.Domain
 
 open System
 

@@ -1,8 +1,8 @@
-module Sksync.Sync
+module Sklz.Sync
 
 open System.IO
-open Sksync.Config
-open Sksync.Domain
+open Sklz.Config
+open Sklz.Domain
 
 type SyncOutcome =
     | Created

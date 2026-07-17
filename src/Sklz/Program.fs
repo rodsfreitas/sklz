@@ -1,17 +1,17 @@
-module Sksync.Program
+module Sklz.Program
 
-open Sksync.Commands
-open Sksync.Domain
+open Sklz.Commands
+open Sklz.Domain
 
 let private usage () =
-    printfn "sksync — sync local AI skills across CLI tools"
+    printfn "sklz — sync local AI skills across CLI tools"
     printfn ""
     printfn "Usage:"
-    printfn "  sksync init                          Create ~/.skill-sync/config.toml with defaults"
-    printfn "  sksync list                          List source skills and their install status"
-    printfn "  sksync sync                          Interactively pick skills + targets to sync"
-    printfn "  sksync sync <name> --to claude|codex Copy one skill into the named target folder"
-    printfn "  sksync help                          Show this help"
+    printfn "  sklz init                          Create ~/.skill-sync/config.toml with defaults"
+    printfn "  sklz list                          List source skills and their install status"
+    printfn "  sklz sync                          Interactively pick skills + targets to sync"
+    printfn "  sklz sync <name> --to claude|codex Copy one skill into the named target folder"
+    printfn "  sklz help                          Show this help"
 
 let private unknown (argv: string list) =
     eprintfn "Unknown command: %s" (String.concat " " argv)

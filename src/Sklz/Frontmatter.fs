@@ -1,4 +1,4 @@
-module Sksync.Frontmatter
+module Sklz.Frontmatter
 
 open System
 open System.IO

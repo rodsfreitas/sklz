@@ -1,4 +1,4 @@
-module Sksync.Config
+module Sklz.Config
 
 open System
 open System.IO
@@ -96,7 +96,7 @@ let private parseToml (text: string) : Map<string list, string> =
 
 let load (path: string) : Result<AppConfig, string> =
     if not (File.Exists path) then
-        Error(sprintf "Config file not found at %s. Run `sksync init` first." path)
+        Error(sprintf "Config file not found at %s. Run `sklz init` first." path)
     else
         try
             let entries = File.ReadAllText path |> parseToml

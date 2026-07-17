@@ -1,4 +1,4 @@
-module Sksync.Table
+module Sklz.Table
 
 open System
 

@@ -1,24 +1,24 @@
-# sksync
+# sklz
 
 A small terminal app that syncs locally-authored AI skills across CLI tools
 (Claude, Codex). Written in F# on .NET.
 
 > Status: **iteration 1** — scaffold + `init` + `list`. See `iterations.md` in
 > the design folder for the roadmap and tracking issue
-> [#1](https://github.com/rodsfreitas/sksync/issues/1).
+> [#1](https://github.com/rodsfreitas/sklz/issues/1).
 
 ## Quickstart
 
 Requires .NET 10 SDK.
 
 ```bash
-dotnet build src/Sksync/Sksync.fsproj
+dotnet build src/Sklz/Sklz.fsproj
 
 # create ~/.skill-sync/config.toml with sensible defaults
-dotnet run --project src/Sksync/Sksync.fsproj -- init
+dotnet run --project src/Sklz/Sklz.fsproj -- init
 
 # list source skills + per-target install state
-dotnet run --project src/Sksync/Sksync.fsproj -- list
+dotnet run --project src/Sklz/Sklz.fsproj -- list
 ```
 
 ## What it does (iteration 1)
@@ -35,7 +35,7 @@ Sync, doctor, interactive mode, etc. come in later iterations.
 ## Layout
 
 ```
-src/Sksync/
+src/Sklz/
   Domain.fs        types (Skill, Target, …)
   Frontmatter.fs   tiny YAML frontmatter reader
   Config.fs        load/write ~/.skill-sync/config.toml

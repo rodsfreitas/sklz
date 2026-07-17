@@ -1,8 +1,8 @@
-module Sksync.Inventory
+module Sklz.Inventory
 
-open Sksync.Config
-open Sksync.Domain
-open Sksync.Scanner
+open Sklz.Config
+open Sklz.Domain
+open Sklz.Scanner
 
 let build (cfg: AppConfig) : SkillInventoryItem list =
     scan cfg.SourcePath

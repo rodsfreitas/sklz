@@ -1,11 +1,11 @@
-module Sksync.Commands
+module Sklz.Commands
 
 open System
 open Spectre.Console
-open Sksync.Config
-open Sksync.Domain
-open Sksync.Inventory
-open Sksync.Table
+open Sklz.Config
+open Sklz.Domain
+open Sklz.Inventory
+open Sklz.Table
 
 let init () : int =
     let created = writeDefaultConfig ()
@@ -13,7 +13,7 @@ let init () : int =
     if created then
         printfn "Created %s" defaultConfigPath
         printfn ""
-        printfn "Edit it to point at your skills folder, then run `sksync list`."
+        printfn "Edit it to point at your skills folder, then run `sklz list`."
         0
     else
         printfn "Config already exists at %s — leaving it alone." defaultConfigPath
@@ -39,7 +39,7 @@ let list () : int =
 
         if List.isEmpty inventory then
             printfn "No skills found under %s." cfg.SourcePath
-            printfn "Add a folder containing SKILL.md, then re-run `sksync list`."
+            printfn "Add a folder containing SKILL.md, then re-run `sklz list`."
             0
         else
             let rows =
