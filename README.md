@@ -3,8 +3,8 @@
 A small terminal app that syncs locally-authored AI skills across CLI tools
 (Claude, Codex). Written in F# on .NET.
 
-> Status: **iteration 1** — scaffold + `init` + `list`. See `iterations.md` in
-> the design folder for the roadmap and tracking issue
+> Status: **iteration 3** — multiple source folders + folder-aware list/sync.
+> See `iterations.md` in the design folder for the roadmap and tracking issue
 > [#1](https://github.com/rodsfreitas/sklz/issues/1).
 
 ## Quickstart
@@ -19,18 +19,63 @@ dotnet run --project src/Sklz/Sklz.fsproj -- init
 
 # list source skills + per-target install state
 dotnet run --project src/Sklz/Sklz.fsproj -- list
+
+# interactively pick skills (grouped by source folder) + targets to sync
+dotnet run --project src/Sklz/Sklz.fsproj -- sync
+
+# sync one skill by name; qualify as <source>/<name> if the name is ambiguous
+dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude
 ```
 
-## What it does (iteration 1)
+## Configuration
+
+`~/.skill-sync/config.toml` (override the location with the `SKLZ_CONFIG`
+environment variable). Skills can live in more than one folder, declared as
+named `[sources.<name>]` sections:
+
+```toml
+[sources.personal]
+path = "~/Documents/obsidian/main/work/ai-stuff/skills"
+
+[sources.work]
+path = "~/Developer/work-skills"
+
+[targets.claude]
+path = "~/.claude/skills"
+
+[targets.codex]
+path = "~/.codex/skills"
+
+[sync]
+strategy = "copy"
+```
+
+The legacy single-source form still works and is treated as one source named
+`default`:
+
+```toml
+[skills]
+source = "~/ai-skills"
+```
+
+## What it does
 
 - `init` — writes `~/.skill-sync/config.toml` with default paths if it doesn't
   already exist.
-- `list` — scans the configured `[skills].source` folder for `{skill}/SKILL.md`,
-  parses optional YAML frontmatter (`name`, `description`, `dateAdded`), and
-  renders a table showing whether each skill is also present under the
-  configured Claude and Codex skill folders.
+- `list` — scans each configured source folder for `{skill}/SKILL.md`, parses
+  optional YAML frontmatter (`name`, `description`, `dateAdded`), and renders
+  one table per source showing whether each skill is also present under the
+  configured Claude and Codex skill folders. Skill names that appear in more
+  than one source are flagged.
+- `sync` — interactive picker grouped by source folder: `<space>` on a folder
+  header toggles the whole folder, `<space>` on a skill toggles just that
+  skill, then choose targets.
+- `sync <name> --to claude|codex` — copies one skill into the target folder,
+  searching every source. If the name exists in more than one source the
+  command errors and lists the candidates; disambiguate with
+  `sync <source>/<name> --to …`.
 
-Sync, doctor, interactive mode, etc. come in later iterations.
+Drift detection, doctor, symlink strategy, etc. come in later iterations.
 
 ## Layout
 
@@ -38,10 +83,11 @@ Sync, doctor, interactive mode, etc. come in later iterations.
 src/Sklz/
   Domain.fs        types (Skill, Target, …)
   Frontmatter.fs   tiny YAML frontmatter reader
-  Config.fs        load/write ~/.skill-sync/config.toml
-  Scanner.fs       discover {skill}/SKILL.md under the source folder
-  Inventory.fs     join source skills with per-target install state
+  Config.fs        load/write ~/.skill-sync/config.toml (multi-source aware)
+  Scanner.fs       discover {skill}/SKILL.md under a source folder
+  Inventory.fs     join source skills with per-target install state, per source
+  Sync.fs          copy a skill folder into a target
   Table.fs         ASCII table renderer
-  Commands.fs      init + list
+  Commands.fs      init + list + sync
   Program.fs       arg dispatch
 ```
