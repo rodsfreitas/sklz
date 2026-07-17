@@ -11,6 +11,7 @@ let private usage () =
     printfn "  sklz list                          List source skills and their install status"
     printfn "  sklz sync                          Interactively pick skills + targets to sync"
     printfn "  sklz sync <name> --to claude|codex Copy one skill into the named target folder"
+    printfn "                                     (qualify as <source>/<name> if the name is ambiguous)"
     printfn "  sklz help                          Show this help"
 
 let private unknown (argv: string list) =
