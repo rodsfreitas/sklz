@@ -36,17 +36,17 @@ let private renderToml (c: AppConfig) =
     String.concat
         "\n"
         [ for s in c.Sources do
-              sprintf "[sources.%s]" s.Name
-              sprintf "path = \"%s\"" s.Path
+              $"[sources.{s.Name}]"
+              $"path = \"{s.Path}\""
               ""
           "[targets.claude]"
-          sprintf "path = \"%s\"" c.ClaudePath
+          $"path = \"{c.ClaudePath}\""
           ""
           "[targets.codex]"
-          sprintf "path = \"%s\"" c.CodexPath
+          $"path = \"{c.CodexPath}\""
           ""
           "[sync]"
-          sprintf "strategy = \"%s\"" c.SyncStrategy
+          $"strategy = \"{c.SyncStrategy}\""
           "" ]
 
 /// Returns true if a new file was created, false if it already existed.
@@ -120,7 +120,7 @@ let private parseToml (text: string) : Map<string list, string> =
 
 let load (path: string) : Result<AppConfig, string> =
     if not (File.Exists path) then
-        Error(sprintf "Config file not found at %s. Run `sklz init` first." path)
+        Error($"Config file not found at {path}. Run `sklz init` first.")
     else
         try
             let entries = File.ReadAllText path |> parseToml
@@ -156,4 +156,4 @@ let load (path: string) : Result<AppConfig, string> =
                   CodexPath = get [ "targets"; "codex"; "path" ] defaultConfig.CodexPath |> expandHome
                   SyncStrategy = get [ "sync"; "strategy" ] defaultConfig.SyncStrategy }
         with ex ->
-            Error(sprintf "Failed to parse %s: %s" path ex.Message)
+            Error($"Failed to parse {path}: {ex.Message}")

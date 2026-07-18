@@ -11,12 +11,12 @@ let init () : int =
     let created = writeDefaultConfig ()
 
     if created then
-        printfn "Created %s" (configPath ())
+        printfn $"Created {configPath ()}"
         printfn ""
         printfn "Edit it to point at your skills folder, then run `sklz list`."
         0
     else
-        printfn "Config already exists at %s — leaving it alone." (configPath ())
+        printfn $"Config already exists at {configPath ()} — leaving it alone."
         0
 
 let private yesNo b = if b then "yes" else "no"
@@ -32,7 +32,7 @@ let private dateText (item: SkillInventoryItem) =
 let list () : int =
     match load (configPath ()) with
     | Error msg ->
-        eprintfn "%s" msg
+        eprintfn $"{msg}"
         1
     | Ok cfg ->
         let inventories = build cfg
@@ -42,13 +42,13 @@ let list () : int =
             printfn "No skills found under any configured source:"
 
             for inv in inventories do
-                printfn "  %s: %s" inv.Source.Name inv.Source.Path
+                printfn $"  {inv.Source.Name}: {inv.Source.Path}"
 
             printfn "Add a folder containing SKILL.md, then re-run `sklz list`."
             0
         else
             for inv in inventories do
-                printfn "Source: %s (%s)" inv.Source.Name inv.Source.Path
+                printfn $"Source: {inv.Source.Name} ({inv.Source.Path})"
 
                 if List.isEmpty inv.Items then
                     printfn "  (no skills)"
@@ -62,7 +62,8 @@ let list () : int =
                               yesNo item.InstalledInClaude
                               yesNo item.InstalledInCodex ])
 
-                    printfn "%s" (render [ "Skill"; "Description"; "Date Added"; "Claude"; "Codex" ] rows)
+                    let headers = [ "Skill"; "Description"; "Date Added"; "Claude"; "Codex" ]
+                    printfn $"{render headers rows}"
 
                 printfn ""
 
@@ -70,7 +71,8 @@ let list () : int =
             | [] -> ()
             | dups ->
                 for name, sourceNames in dups do
-                    printfn "Warning: skill '%s' exists in multiple sources: %s" name (String.concat ", " sourceNames)
+                    let joined = String.concat ", " sourceNames
+                    printfn $"Warning: skill '{name}' exists in multiple sources: {joined}"
 
                 printfn "Use the qualified form <source>/<name> when syncing by name."
 
@@ -84,7 +86,7 @@ let private outcomeLabel =
 let private runOneSync (cfg: AppConfig) (skill: Skill) (target: Target) =
     let parent = Sync.targetRoot cfg target
     let outcome = Sync.copySkill skill.SourcePath parent skill.Name
-    printfn "  %s → %s (%s)" skill.Name (Target.name target) (outcomeLabel outcome)
+    printfn $"  {skill.Name} → {Target.name target} ({outcomeLabel outcome})"
 
 // A name given to `sync <name>` may be qualified as <source>/<name> to pick
 // among sources that both contain the skill.
@@ -96,13 +98,13 @@ let private splitQualified (raw: string) =
 let syncNamed (rawName: string) (target: Target) : int =
     match load (configPath ()) with
     | Error msg ->
-        eprintfn "%s" msg
+        eprintfn $"{msg}"
         1
     | Ok cfg ->
         let sourceName, skillName = splitQualified rawName
 
         let syncOne (skill: Skill) =
-            printfn "Syncing 1 skill to %s:" (Target.name target)
+            printfn $"Syncing 1 skill to {Target.name target}:"
             runOneSync cfg skill target
             0
 
@@ -111,12 +113,12 @@ let syncNamed (rawName: string) (target: Target) : int =
             match cfg.Sources |> List.tryFind (fun s -> s.Name = name) with
             | None ->
                 let known = cfg.Sources |> List.map (fun s -> s.Name) |> String.concat ", "
-                eprintfn "No source named '%s' in config. Known sources: %s" name known
+                eprintfn $"No source named '{name}' in config. Known sources: {known}"
                 1
             | Some source ->
                 match Scanner.scan source.Path |> List.tryFind (fun s -> s.Name = skillName) with
                 | None ->
-                    eprintfn "No skill named '%s' under %s (%s)." skillName source.Name source.Path
+                    eprintfn $"No skill named '{skillName}' under {source.Name} ({source.Path})."
                     1
                 | Some skill -> syncOne skill
         | None ->
@@ -129,32 +131,29 @@ let syncNamed (rawName: string) (target: Target) : int =
 
             match candidates with
             | [] ->
-                eprintfn "No skill named '%s' in any configured source." skillName
+                eprintfn $"No skill named '{skillName}' in any configured source."
                 1
             | [ (_, skill) ] -> syncOne skill
             | many ->
-                eprintfn "Skill name '%s' is ambiguous across sources:" skillName
+                eprintfn $"Skill name '{skillName}' is ambiguous across sources:"
 
                 for source, _ in many do
-                    eprintfn "  %s/%s" source.Name skillName
+                    eprintfn $"  {source.Name}/{skillName}"
 
                 let first, _ = List.head many
+                let targetName = Target.name target
 
-                eprintfn
-                    "Re-run with the qualified form, e.g. `sklz sync %s/%s --to %s`."
-                    first.Name
-                    skillName
-                    (Target.name target)
+                eprintfn $"Re-run with the qualified form, e.g. `sklz sync {first.Name}/{skillName} --to {targetName}`."
 
                 1
 
 let private statusSuffix (item: SkillInventoryItem) =
-    sprintf "  [grey](claude: %s, codex: %s)[/]" (yesNo item.InstalledInClaude) (yesNo item.InstalledInCodex)
+    $"  [grey](claude: {yesNo item.InstalledInClaude}, codex: {yesNo item.InstalledInCodex})[/]"
 
 let syncInteractive () : int =
     match load (configPath ()) with
     | Error msg ->
-        eprintfn "%s" msg
+        eprintfn $"{msg}"
         1
     | Ok cfg ->
         let inventories = build cfg |> List.filter (fun inv -> not (List.isEmpty inv.Items))
@@ -183,7 +182,7 @@ let syncInteractive () : int =
                     match Map.tryFind value byKey with
                     | Some item -> item.Skill.Name + statusSuffix item
                     // Not a skill key, so it's a group header: a source name.
-                    | None -> sprintf "[bold]%s[/]" value)
+                    | None -> $"[bold]{value}[/]")
 
             match inventories with
             | [ single ] ->
@@ -225,10 +224,9 @@ let syncInteractive () : int =
 
                     printfn ""
 
-                    printfn
-                        "Syncing %d skill(s) to %d target(s):"
-                        (List.length chosenSkills)
-                        (List.length chosenTargets)
+                    let skillCount = List.length chosenSkills
+                    let targetCount = List.length chosenTargets
+                    printfn $"Syncing {skillCount} skill(s) to {targetCount} target(s):"
 
                     for skill in chosenSkills do
                         for target in chosenTargets do
