@@ -1,9 +1,9 @@
-module Sksync.Scanner
+module Sklz.Scanner
 
 open System
 open System.IO
-open Sksync.Domain
-open Sksync.Frontmatter
+open Sklz.Domain
+open Sklz.Frontmatter
 
 let private tryParseDate (s: string) =
     match DateOnly.TryParse(s) with

@@ -1,4 +1,4 @@
-module Sksync.Domain
+module Sklz.Domain
 
 open System
 
@@ -13,6 +13,12 @@ module Target =
         function
         | Claude -> "claude"
         | Codex -> "codex"
+
+    let tryParse (s: string) =
+        match s.ToLowerInvariant() with
+        | "claude" -> Some Claude
+        | "codex" -> Some Codex
+        | _ -> None
 
 type SyncStrategy =
     | Copy

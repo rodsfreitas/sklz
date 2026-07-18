@@ -1,5 +1,5 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/Sksync/Sksync.fsproj" />
+    <Project Path="src/Sklz/Sklz.fsproj" />
   </Folder>
 </Solution>

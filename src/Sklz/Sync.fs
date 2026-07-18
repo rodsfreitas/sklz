@@ -1,0 +1,63 @@
+module Sklz.Sync
+
+open System.IO
+open Sklz.Config
+open Sklz.Domain
+
+type SyncOutcome =
+    | Created
+    | Overwritten
+
+let targetRoot (cfg: AppConfig) =
+    function
+    | Claude -> cfg.ClaudePath
+    | Codex -> cfg.CodexPath
+
+let rec private copyDirRecursive (src: string) (dst: string) =
+    Directory.CreateDirectory dst |> ignore
+
+    for f in Directory.GetFiles(src) do
+        let dest = Path.Combine(dst, Path.GetFileName f)
+        File.Copy(f, dest, overwrite = true)
+
+    for d in Directory.GetDirectories(src) do
+        let dest = Path.Combine(dst, Path.GetFileName d)
+        copyDirRecursive d dest
+
+// True iff something exists at [path] — including symlinks whose target is
+// missing. We list the parent directory rather than relying on Directory/File
+// .Exists, both of which follow symlinks and return false for broken ones.
+let private entryExists (path: string) : bool =
+    let parent = Path.GetDirectoryName path
+    let name = Path.GetFileName path
+
+    Directory.Exists parent
+    && Directory.EnumerateFileSystemEntries(parent)
+       |> Seq.exists (fun p -> Path.GetFileName p = name)
+
+let private isRealDirectory (path: string) : bool =
+    let di = DirectoryInfo path
+    di.Exists && isNull di.LinkTarget
+
+/// Remove whatever is at [path], without ever following a symlink. Real
+/// directories are deleted recursively. Files and symlinks (broken or not,
+/// to a file or to a directory) go through File.Delete, which uses unlink(2)
+/// and only removes the entry itself.
+let private removeEntry (path: string) =
+    if isRealDirectory path then
+        Directory.Delete(path, recursive = true)
+    elif entryExists path then
+        File.Delete path
+
+/// Copy [sourceDir] into [targetParent]/[skillName]. If the destination
+/// already exists in any form (real folder, file, or symlink) it is removed
+/// first so the resulting copy is exact and no stale entries linger. Symlinks
+/// are unlinked, never followed, so the original target is safe.
+let copySkill (sourceDir: string) (targetParent: string) (skillName: string) : SyncOutcome =
+    let target = Path.Combine(targetParent, skillName)
+    let outcome = if entryExists target then Overwritten else Created
+
+    removeEntry target
+    Directory.CreateDirectory targetParent |> ignore
+    copyDirRecursive sourceDir target
+    outcome
