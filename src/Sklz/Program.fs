@@ -11,10 +11,12 @@ let private usage () =
     printfn "  sklz list                          List source skills and their install status"
     printfn "  sklz sync                          Interactively pick skills + targets to sync"
     printfn "  sklz sync <name> --to claude|codex Copy one skill into the named target folder"
+    printfn "                                     (qualify as <source>/<name> if the name is ambiguous)"
     printfn "  sklz help                          Show this help"
 
 let private unknown (argv: string list) =
-    eprintfn "Unknown command: %s" (String.concat " " argv)
+    let cmd = String.concat " " argv
+    eprintfn $"Unknown command: {cmd}"
     usage ()
     1
 
@@ -30,7 +32,7 @@ let main argv =
         match Target.tryParse targetStr with
         | Some t -> syncNamed name t
         | None ->
-            eprintfn "Unknown target: %s (expected 'claude' or 'codex')" targetStr
+            eprintfn $"Unknown target: {targetStr} (expected 'claude' or 'codex')"
             1
     | [ "help" ] | [ "--help" ] | [ "-h" ] -> usage (); 0
     | other -> unknown other

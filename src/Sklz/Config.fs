@@ -3,8 +3,12 @@ module Sklz.Config
 open System
 open System.IO
 
+type SkillSource =
+    { Name: string
+      Path: string }
+
 type AppConfig =
-    { SourcePath: string
+    { Sources: SkillSource list
       ClaudePath: string
       CodexPath: string
       SyncStrategy: string }
@@ -14,8 +18,16 @@ let private home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfi
 let defaultConfigDir = Path.Combine(home, ".skill-sync")
 let defaultConfigPath = Path.Combine(defaultConfigDir, "config.toml")
 
+/// The active config file: SKLZ_CONFIG overrides the default location, mainly
+/// so the app can be driven against fixture configs in tests.
+let configPath () =
+    match Environment.GetEnvironmentVariable "SKLZ_CONFIG" with
+    | null
+    | "" -> defaultConfigPath
+    | p -> p
+
 let defaultConfig =
-    { SourcePath = Path.Combine(home, "ai-skills")
+    { Sources = [ { Name = "default"; Path = Path.Combine(home, "ai-skills") } ]
       ClaudePath = Path.Combine(home, ".claude", "skills")
       CodexPath = Path.Combine(home, ".codex", "skills")
       SyncStrategy = "copy" }
@@ -23,26 +35,33 @@ let defaultConfig =
 let private renderToml (c: AppConfig) =
     String.concat
         "\n"
-        [ "[skills]"
-          sprintf "source = \"%s\"" c.SourcePath
-          ""
+        [ for s in c.Sources do
+              $"[sources.{s.Name}]"
+              $"path = \"{s.Path}\""
+              ""
           "[targets.claude]"
-          sprintf "path = \"%s\"" c.ClaudePath
+          $"path = \"{c.ClaudePath}\""
           ""
           "[targets.codex]"
-          sprintf "path = \"%s\"" c.CodexPath
+          $"path = \"{c.CodexPath}\""
           ""
           "[sync]"
-          sprintf "strategy = \"%s\"" c.SyncStrategy
+          $"strategy = \"{c.SyncStrategy}\""
           "" ]
 
 /// Returns true if a new file was created, false if it already existed.
 let writeDefaultConfig () : bool =
-    if File.Exists defaultConfigPath then
+    let path = configPath ()
+
+    if File.Exists path then
         false
     else
-        Directory.CreateDirectory defaultConfigDir |> ignore
-        File.WriteAllText(defaultConfigPath, renderToml defaultConfig)
+        let dir = Path.GetDirectoryName path
+
+        if dir <> "" then
+            Directory.CreateDirectory dir |> ignore
+
+        File.WriteAllText(path, renderToml defaultConfig)
         true
 
 let private stripQuotes (s: string) =
@@ -61,6 +80,11 @@ let private stripComment (s: string) =
     // to handle a "#" sitting inside a quoted string.
     let idx = s.IndexOf('#')
     if idx < 0 then s else s.Substring(0, idx)
+
+let private expandHome (p: string) =
+    if p = "~" then home
+    elif p.StartsWith("~/") then Path.Combine(home, p.Substring(2))
+    else p
 
 /// Parse a deliberately narrow TOML subset: top-level [a.b.c] section headers,
 /// `key = "value"` entries inside them. No arrays, no nesting beyond what the
@@ -96,7 +120,7 @@ let private parseToml (text: string) : Map<string list, string> =
 
 let load (path: string) : Result<AppConfig, string> =
     if not (File.Exists path) then
-        Error(sprintf "Config file not found at %s. Run `sklz init` first." path)
+        Error($"Config file not found at {path}. Run `sklz init` first.")
     else
         try
             let entries = File.ReadAllText path |> parseToml
@@ -104,10 +128,32 @@ let load (path: string) : Result<AppConfig, string> =
             let get keyPath fallback =
                 Map.tryFind keyPath entries |> Option.defaultValue fallback
 
+            // Named [sources.<name>] sections. Map keys iterate sorted, so
+            // sources come out in alphabetical order by name.
+            let named =
+                entries
+                |> Map.toList
+                |> List.choose (fun (key, value) ->
+                    match key with
+                    | [ "sources"; name; "path" ] -> Some { Name = name; Path = expandHome value }
+                    | _ -> None)
+
+            // Legacy single [skills].source keeps working as the unnamed
+            // default source, listed first.
+            let legacy =
+                Map.tryFind [ "skills"; "source" ] entries
+                |> Option.map (fun p -> { Name = "default"; Path = expandHome p })
+                |> Option.toList
+
+            let sources =
+                match legacy @ named with
+                | [] -> defaultConfig.Sources
+                | ss -> ss
+
             Ok
-                { SourcePath = get [ "skills"; "source" ] defaultConfig.SourcePath
-                  ClaudePath = get [ "targets"; "claude"; "path" ] defaultConfig.ClaudePath
-                  CodexPath = get [ "targets"; "codex"; "path" ] defaultConfig.CodexPath
+                { Sources = sources
+                  ClaudePath = get [ "targets"; "claude"; "path" ] defaultConfig.ClaudePath |> expandHome
+                  CodexPath = get [ "targets"; "codex"; "path" ] defaultConfig.CodexPath |> expandHome
                   SyncStrategy = get [ "sync"; "strategy" ] defaultConfig.SyncStrategy }
         with ex ->
-            Error(sprintf "Failed to parse %s: %s" path ex.Message)
+            Error($"Failed to parse {path}: {ex.Message}")
