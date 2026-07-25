@@ -21,62 +21,70 @@ let init () : int =
 
 let private yesNo b = if b then "yes" else "no"
 
-let private describe (item: SkillInventoryItem) =
-    item.Skill.Description |> Option.defaultValue ""
+type ListOptions = { Json: bool }
 
-let private dateText (item: SkillInventoryItem) =
-    item.Skill.DateAdded
-    |> Option.map (fun d -> d.ToString("yyyy-MM-dd"))
-    |> Option.defaultValue "—"
+module ListOptions =
+    let defaults = { Json = false }
 
-let list () : int =
+let private duplicateWarnings (inventories: SourceInventory list) =
+    match duplicateNames inventories with
+    | [] -> []
+    | dups ->
+        [ for name, sourceNames in dups do
+              let joined = String.concat ", " sourceNames
+              $"Warning: skill '{name}' exists in multiple sources: {joined}"
+          "Use the qualified form <source>/<name> when syncing by name." ]
+
+/// stdout carries the JSON array and nothing else; the warnings the table view
+/// prints inline go to stderr instead.
+let private listAsJson (inventories: SourceInventory list) : int =
+    printfn "%s" (inventories |> ListModel.ofInventories |> ListModel.toJson)
+
+    for warning in duplicateWarnings inventories do
+        eprintfn $"{warning}"
+
+    0
+
+let private listAsTable (inventories: SourceInventory list) : int =
+    let total = inventories |> List.sumBy (fun inv -> List.length inv.Items)
+
+    if total = 0 then
+        printfn "No skills found under any configured source:"
+
+        for inv in inventories do
+            printfn $"  {inv.Source.Name}: {inv.Source.Path}"
+
+        printfn "Add a folder containing SKILL.md, then re-run `sklz list`."
+        0
+    else
+        for inv in inventories do
+            printfn $"Source: {inv.Source.Name} ({inv.Source.Path})"
+
+            if List.isEmpty inv.Items then
+                printfn "  (no skills)"
+            else
+                let rows = ListModel.ofInventory inv |> List.map ListModel.tableCells
+                printfn $"{render ListModel.tableHeaders rows}"
+
+            printfn ""
+
+        for warning in duplicateWarnings inventories do
+            printfn $"{warning}"
+
+        0
+
+let list (opts: ListOptions) : int =
     match load (configPath ()) with
     | Error msg ->
         eprintfn $"{msg}"
         1
     | Ok cfg ->
         let inventories = build cfg
-        let total = inventories |> List.sumBy (fun inv -> List.length inv.Items)
 
-        if total = 0 then
-            printfn "No skills found under any configured source:"
-
-            for inv in inventories do
-                printfn $"  {inv.Source.Name}: {inv.Source.Path}"
-
-            printfn "Add a folder containing SKILL.md, then re-run `sklz list`."
-            0
+        if opts.Json then
+            listAsJson inventories
         else
-            for inv in inventories do
-                printfn $"Source: {inv.Source.Name} ({inv.Source.Path})"
-
-                if List.isEmpty inv.Items then
-                    printfn "  (no skills)"
-                else
-                    let rows =
-                        inv.Items
-                        |> List.map (fun item ->
-                            [ item.Skill.Name
-                              describe item
-                              dateText item
-                              yesNo item.InstalledInClaude
-                              yesNo item.InstalledInCodex ])
-
-                    let headers = [ "Skill"; "Description"; "Date Added"; "Claude"; "Codex" ]
-                    printfn $"{render headers rows}"
-
-                printfn ""
-
-            match duplicateNames inventories with
-            | [] -> ()
-            | dups ->
-                for name, sourceNames in dups do
-                    let joined = String.concat ", " sourceNames
-                    printfn $"Warning: skill '{name}' exists in multiple sources: {joined}"
-
-                printfn "Use the qualified form <source>/<name> when syncing by name."
-
-            0
+            listAsTable inventories
 
 let private outcomeLabel =
     function
