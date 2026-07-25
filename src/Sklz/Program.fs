@@ -27,8 +27,10 @@ let private usage () =
     printfn "  sklz list                          List source skills and their install status"
     printfn "  sklz list --json                   Same, as a JSON array on stdout (untruncated)"
     printfn "  sklz sync                          Interactively pick skills + targets to sync"
-    printfn "  sklz sync <name> --to claude|codex Copy one skill into the named target folder"
+    printfn "  sklz sync <name>... --to <targets> Copy the named skills into the named targets"
+    printfn "                                     <targets> is claude, codex, or claude,codex"
     printfn "                                     (qualify as <source>/<name> if the name is ambiguous)"
+    printfn "  sklz sync --all --to <targets>     Copy every skill from every source"
     printfn "  sklz --version, -v                 Show the installed version"
     printfn "  sklz help                          Show this help"
 
@@ -58,6 +60,59 @@ let private parseListArgs (args: string list) : Result<ListOptions, string> =
 
     go ListOptions.defaults args
 
+type private SyncArgs =
+    { Names: string list
+      All: bool
+      /// Raw `--to` values, still to be split on commas and parsed.
+      Targets: string list }
+
+let private noSyncArgs = { Names = []; All = false; Targets = [] }
+
+let rec private parseSyncArgs (acc: SyncArgs) (args: string list) : Result<SyncArgs, string> =
+    match args with
+    | [] -> Ok acc
+    | "--all" :: rest -> parseSyncArgs { acc with All = true } rest
+    | "--to" :: value :: rest -> parseSyncArgs { acc with Targets = acc.Targets @ [ value ] } rest
+    | [ "--to" ] -> Error "Missing value for --to (expected 'claude' or 'codex')."
+    | arg :: rest when arg.StartsWith "--to=" ->
+        parseSyncArgs { acc with Targets = acc.Targets @ [ arg.Substring 5 ] } rest
+    | arg :: _ when arg.StartsWith "-" -> Error $"Unknown option: {arg}"
+    | name :: rest -> parseSyncArgs { acc with Names = acc.Names @ [ name ] } rest
+
+let private sync (args: string list) =
+    match parseSyncArgs noSyncArgs args with
+    | Error msg ->
+        eprintfn $"{msg}"
+        1
+    | Ok parsed when parsed.Names.IsEmpty && not parsed.All && parsed.Targets.IsEmpty -> syncInteractive ()
+    | Ok parsed ->
+        let rawTargets =
+            parsed.Targets
+            |> List.collect (fun s -> s.Split(',') |> Array.toList)
+            |> List.map (fun s -> s.Trim())
+            |> List.filter (fun s -> s <> "")
+
+        let badTargets = rawTargets |> List.filter (Target.tryParse >> Option.isNone)
+
+        if parsed.All && not parsed.Names.IsEmpty then
+            eprintfn "--all cannot be combined with skill names."
+            1
+        elif not badTargets.IsEmpty then
+            // Every bad target is reported, same as every bad skill name is.
+            for t in badTargets do
+                eprintfn $"Unknown target: {t} (expected 'claude' or 'codex')"
+
+            1
+        elif rawTargets.IsEmpty then
+            eprintfn "Missing --to (expected 'claude' or 'codex')."
+            1
+        elif parsed.Names.IsEmpty && not parsed.All then
+            eprintfn "No skills given. Pass one or more skill names, or --all."
+            1
+        else
+            let targets = rawTargets |> List.choose Target.tryParse |> List.distinct
+            syncBatch parsed.Names parsed.All targets
+
 let private run (argv: string list) =
     match argv with
     | [] -> usage (); 0
@@ -66,14 +121,7 @@ let private run (argv: string list) =
         match parseListArgs rest with
         | Ok opts -> list opts
         | Error arg -> unknownArg "list" arg
-    | [ "sync" ] -> syncInteractive ()
-    | [ "sync"; name; "--to"; targetStr ]
-    | [ "sync"; "--to"; targetStr; name ] ->
-        match Target.tryParse targetStr with
-        | Some t -> syncNamed name t
-        | None ->
-            eprintfn $"Unknown target: {targetStr} (expected 'claude' or 'codex')"
-            1
+    | "sync" :: rest -> sync rest
     | [ "--version" ] | [ "-v" ] -> printVersion (); 0
     | [ "help" ] | [ "--help" ] | [ "-h" ] -> usage (); 0
     | other -> unknown other
