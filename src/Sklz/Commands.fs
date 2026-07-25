@@ -30,10 +30,24 @@ let addSource (name: string) (path: string) : int =
 
 let private yesNo b = if b then "yes" else "no"
 
-type ListOptions = { Json: bool }
+/// Options for `list`: a rendering choice plus filters, which apply
+/// conjunctively. All-None filters list everything.
+type ListOptions =
+    { Json: bool
+      Pattern: string option
+      NotInstalledIn: Target option
+      SourceName: string option }
 
 module ListOptions =
-    let defaults = { Json = false }
+    let defaults =
+        { Json = false
+          Pattern = None
+          NotInstalledIn = None
+          SourceName = None }
+
+    /// Json is a rendering choice, not a filter, so it doesn't count here.
+    let noFilters (o: ListOptions) =
+        o.Pattern.IsNone && o.NotInstalledIn.IsNone && o.SourceName.IsNone
 
 let private duplicateWarnings (inventories: SourceInventory list) =
     match duplicateNames inventories with
@@ -82,16 +96,72 @@ let private listAsTable (inventories: SourceInventory list) : int =
 
         0
 
+let private matchesPattern (pattern: string) (item: SkillInventoryItem) =
+    let contains (s: string) =
+        s.Contains(pattern, StringComparison.OrdinalIgnoreCase)
+
+    contains item.Skill.Name
+    || contains (item.Skill.Description |> Option.defaultValue "")
+
+let private applyFilters (filters: ListOptions) (inventories: SourceInventory list) =
+    let keepSource (inv: SourceInventory) =
+        match filters.SourceName with
+        | Some name -> inv.Source.Name = name
+        | None -> true
+
+    let keepItem (item: SkillInventoryItem) =
+        (match filters.Pattern with
+         | Some p -> matchesPattern p item
+         | None -> true)
+        && (match filters.NotInstalledIn with
+            | Some Claude -> not item.InstalledInClaude
+            | Some Codex -> not item.InstalledInCodex
+            | Some Pi -> not item.InstalledInPi
+            | None -> true)
+
+    let filtered =
+        inventories
+        |> List.filter keepSource
+        |> List.map (fun inv -> { inv with Items = inv.Items |> List.filter keepItem })
+
+    // Unfiltered, an empty source still gets a "(no skills)" line so the user
+    // sees it is configured. Under a filter that line is just noise.
+    if ListOptions.noFilters filters then
+        filtered
+    else
+        filtered |> List.filter (fun inv -> not (List.isEmpty inv.Items))
+
+/// `--source` naming something that isn't configured is a typo, not an empty
+/// result: say so rather than printing "nothing matched".
+let private checkSourceName (cfg: AppConfig) (filters: ListOptions) =
+    match filters.SourceName with
+    | Some name when cfg.Sources |> List.forall (fun s -> s.Name <> name) ->
+        let known = cfg.Sources |> List.map (fun s -> s.Name) |> String.concat ", "
+        Error $"No source named '{name}' in config. Known sources: {known}"
+    | _ -> Ok()
+
 let list (opts: ListOptions) : int =
     match load (configPath ()) with
     | Error msg ->
         eprintfn $"{msg}"
         1
     | Ok cfg ->
-        let inventories = build cfg
+        match checkSourceName cfg opts with
+        | Error msg ->
+            eprintfn $"{msg}"
+            1
+        | Ok() ->
 
+        let inventories = build cfg |> applyFilters opts
+        let total = inventories |> List.sumBy (fun inv -> List.length inv.Items)
+
+        // Filters narrow the JSON array too, so --json stays the machine-readable
+        // mirror of what the table would show.
         if opts.Json then
             listAsJson inventories
+        elif total = 0 && not (ListOptions.noFilters opts) then
+            printfn "No skills matched the given filters."
+            0
         else
             listAsTable inventories
 
@@ -100,14 +170,27 @@ let private outcomeLabel =
     | Sync.Created -> "created"
     | Sync.Overwritten -> "overwritten"
 
+let private plannedLabel =
+    function
+    | Sync.Created -> "would create"
+    | Sync.Overwritten -> "would overwrite"
+
 /// Sync one skill into one target, reporting the result line. Returns the
 /// outcome, or None if the write blew up (bad permissions, disk full, …).
-let private runOneSync (cfg: AppConfig) (skill: Skill) (target: Target) : Sync.SyncOutcome option =
+/// Under [dryRun] nothing is written: the outcome is predicted instead.
+let private runOneSync (cfg: AppConfig) (dryRun: bool) (skill: Skill) (target: Target) : Sync.SyncOutcome option =
     let parent = Sync.targetRoot cfg target
 
     try
-        let outcome = Sync.syncSkill cfg.SyncStrategy skill.SourcePath parent skill.Name
-        printfn $"  {skill.Name} → {Target.name target} ({outcomeLabel outcome})"
+        let outcome, label =
+            if dryRun then
+                let outcome = Sync.previewSkill parent skill.Name
+                outcome, plannedLabel outcome
+            else
+                let outcome = Sync.syncSkill cfg.SyncStrategy skill.SourcePath parent skill.Name
+                outcome, outcomeLabel outcome
+
+        printfn $"  {skill.Name} → {Target.name target} ({label})"
         Some outcome
     with ex ->
         eprintfn $"  {skill.Name} → {Target.name target} (failed: {ex.Message})"
@@ -162,7 +245,7 @@ let private resolveName
 /// Non-interactive sync of a batch of skills into a batch of targets. Every
 /// name is resolved first; if any one of them fails the whole batch aborts
 /// with nothing written, so a typo can never leave a half-applied sync.
-let syncBatch (rawNames: string list) (useAll: bool) (targets: Target list) : int =
+let syncBatch (rawNames: string list) (useAll: bool) (targets: Target list) (dryRun: bool) : int =
     match load (configPath ()) with
     | Error msg ->
         eprintfn $"{msg}"
@@ -205,15 +288,17 @@ let syncBatch (rawNames: string list) (useAll: bool) (targets: Target list) : in
                 let skillCount = List.length skills
                 let targetCount = List.length targets
 
+                let verb = if dryRun then "Would sync" else "Syncing"
+
                 if skillCount = 1 && targetCount = 1 then
-                    printfn $"Syncing 1 skill to {Target.name (List.head targets)}:"
+                    printfn $"{verb} 1 skill to {Target.name (List.head targets)}:"
                 else
-                    printfn $"Syncing {skillCount} skill(s) to {targetCount} target(s):"
+                    printfn $"{verb} {skillCount} skill(s) to {targetCount} target(s):"
 
                 let results =
                     [ for skill in skills do
                           for target in targets do
-                              runOneSync cfg skill target ]
+                              runOneSync cfg dryRun skill target ]
 
                 let created = results |> List.filter ((=) (Some Sync.Created)) |> List.length
                 let overwritten = results |> List.filter ((=) (Some Sync.Overwritten)) |> List.length
@@ -221,7 +306,10 @@ let syncBatch (rawNames: string list) (useAll: bool) (targets: Target list) : in
 
                 printfn ""
 
-                if failed = 0 then
+                if failed = 0 && dryRun then
+                    printfn $"Would sync {created + overwritten} ({created} to create, {overwritten} to overwrite). Nothing written."
+                    0
+                elif failed = 0 then
                     printfn $"Done: {created + overwritten} synced ({created} created, {overwritten} overwritten)."
                     0
                 else
@@ -234,7 +322,7 @@ let private statusSuffix (item: SkillInventoryItem) =
 let private isInteractiveTerminal () =
     AnsiConsole.Profile.Capabilities.Interactive && not Console.IsInputRedirected
 
-let syncInteractive () : int =
+let syncInteractive (dryRun: bool) : int =
     // Spectre throws if a selection prompt is shown without a TTY, so fail with
     // a usable message instead.
     if not (isInteractiveTerminal ()) then
@@ -330,13 +418,12 @@ let syncInteractive () : int =
 
                             let skillCount = List.length chosenSkills
                             let targetCount = List.length chosenTargets
-                            printfn $"Syncing {skillCount} skill(s) to {targetCount} target(s):"
+                            let verb = if dryRun then "Would sync" else "Syncing"
+                            printfn $"{verb} {skillCount} skill(s) to {targetCount} target(s):"
 
-                            // runOneSync now reports an outcome for batch summaries;
-                            // the interactive path prints per-skill lines as it goes.
                             for skill in chosenSkills do
                                 for target in chosenTargets do
-                                    runOneSync cfg skill target |> ignore
+                                    runOneSync cfg dryRun skill target |> ignore
 
                             0
 
