@@ -1,5 +1,6 @@
 module Sklz.Program
 
+open System
 open Sklz.Commands
 open Sklz.Domain
 
@@ -20,9 +21,8 @@ let private unknown (argv: string list) =
     usage ()
     1
 
-[<EntryPoint>]
-let main argv =
-    match argv |> Array.toList with
+let private run (argv: string list) =
+    match argv with
     | [] -> usage (); 0
     | [ "init" ] -> init ()
     | [ "list" ] -> list ()
@@ -36,3 +36,17 @@ let main argv =
             1
     | [ "help" ] | [ "--help" ] | [ "-h" ] -> usage (); 0
     | other -> unknown other
+
+[<EntryPoint>]
+let main argv =
+    // Never let an exception escape: an unhandled one would print a stack trace
+    // and still exit 0, so callers checking $? would read a crash as success.
+    try
+        run (argv |> Array.toList)
+    with ex ->
+        if Environment.GetEnvironmentVariable "SKLZ_DEBUG" = "1" then
+            eprintfn $"{ex}"
+        else
+            eprintfn $"{ex.Message}"
+
+        1
