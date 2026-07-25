@@ -10,6 +10,7 @@ let private usage () =
     printfn "Usage:"
     printfn "  sklz init                          Create ~/.skill-sync/config.toml with defaults"
     printfn "  sklz list                          List source skills and their install status"
+    printfn "  sklz list --json                   Same, as a JSON array on stdout (untruncated)"
     printfn "  sklz sync                          Interactively pick skills + targets to sync"
     printfn "  sklz sync <name> --to claude|codex Copy one skill into the named target folder"
     printfn "                                     (qualify as <source>/<name> if the name is ambiguous)"
@@ -21,11 +22,34 @@ let private unknown (argv: string list) =
     usage ()
     1
 
+/// An argument a subcommand doesn't recognise: reported against that subcommand
+/// rather than swallowed into a misleading "Unknown command: list --json".
+let private unknownArg (command: string) (arg: string) =
+    if arg.StartsWith "-" then
+        eprintfn $"Unknown flag for '{command}': {arg}"
+    else
+        eprintfn $"Unknown argument for '{command}': {arg}"
+
+    usage ()
+    1
+
+let private parseListArgs (args: string list) : Result<ListOptions, string> =
+    let rec go opts rest =
+        match rest with
+        | [] -> Ok opts
+        | "--json" :: tail -> go { opts with Json = true } tail
+        | arg :: _ -> Error arg
+
+    go ListOptions.defaults args
+
 let private run (argv: string list) =
     match argv with
     | [] -> usage (); 0
     | [ "init" ] -> init ()
-    | [ "list" ] -> list ()
+    | "list" :: rest ->
+        match parseListArgs rest with
+        | Ok opts -> list opts
+        | Error arg -> unknownArg "list" arg
     | [ "sync" ] -> syncInteractive ()
     | [ "sync"; name; "--to"; targetStr ]
     | [ "sync"; "--to"; targetStr; name ] ->

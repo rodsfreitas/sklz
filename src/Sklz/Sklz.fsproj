@@ -15,6 +15,7 @@
     <Compile Include="Inventory.fs" />
     <Compile Include="Sync.fs" />
     <Compile Include="Table.fs" />
+    <Compile Include="ListModel.fs" />
     <Compile Include="Commands.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
