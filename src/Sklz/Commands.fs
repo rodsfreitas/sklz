@@ -188,7 +188,7 @@ let syncInteractive () : int =
                 skillPrompt.InstructionsText <- "[grey]<space> toggle skill or whole folder, <enter> confirm[/]"
 
                 skillPrompt.Converter <-
-                    Func<string, string>(fun value ->
+                    (fun value ->
                         match Map.tryFind value byKey with
                         | Some item -> item.Skill.Name + statusSuffix item
                         // Not a skill key, so it's a group header: a source name.
