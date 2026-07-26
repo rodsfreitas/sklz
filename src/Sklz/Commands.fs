@@ -230,7 +230,8 @@ let syncInteractive () : int =
     // a usable message instead.
     if not (isInteractiveTerminal ()) then
         eprintfn "sklz sync requires an interactive terminal."
-        eprintfn "Use the non-interactive form: sklz sync <name> --to claude|codex"
+        eprintfn "Use the non-interactive form: sklz sync <name>... --to claude,codex"
+        eprintfn "Or sync everything: sklz sync --all --to claude"
         1
     else
         match load (configPath ()) with
