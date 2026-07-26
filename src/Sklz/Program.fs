@@ -56,12 +56,15 @@ let private examples =
       "  sklz sync pp --to claude,codex,pi        one skill into all targets"
       "  sklz sync pp iterate commit --to claude  several skills at once"
       "  sklz sync obsidian/pp --to claude        a name that exists in two sources"
-      "  sklz sync --all --to claude              every skill, every source" ]
+      "  sklz sync --all --to claude              every skill, every source"
+      "  sklz sync --all --to claude --dry-run    preview it first, write nothing" ]
 
 let private scriptingNotes =
     [ "Scripting:"
       "  Every form except bare `sklz sync` is non-interactive; prefer those in"
       "  scripts and agents, and use `sklz list --json` to inspect state."
+      "  --dry-run works on every sync form: it reports the same lines a real run"
+      "  would, marked (would create) or (would overwrite), and writes nothing."
       "  A batch is validated before anything is copied, so an unknown skill, an"
       "  ambiguous name or a bad target aborts with nothing written — fix the"
       "  reported names and re-run; a failed batch leaves no partial state."
