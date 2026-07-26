@@ -54,7 +54,10 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Publish ${{ matrix.rid }}
+        env:
+          RELEASE_TAG: ${{ needs.release_please.outputs.tag_name }}
         run: |
+          VERSION="${RELEASE_TAG#v}"
           dotnet publish src/Sklz/Sklz.fsproj \
             -c Release \
             -r ${{ matrix.rid }} \
@@ -62,6 +65,7 @@ jobs:
             -p:PublishSingleFile=true \
             -p:PublishTrimmed=true \
             -p:DebugType=none \
+            -p:Version="$VERSION" \
             -o publish/${{ matrix.rid }}
 
       - name: Stage release asset

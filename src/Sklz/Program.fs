@@ -1,8 +1,23 @@
 module Sklz.Program
 
 open System
+open System.Reflection
 open Sklz.Commands
 open Sklz.Domain
+
+let private informationalVersion () =
+    let assembly = Assembly.GetExecutingAssembly()
+
+    match assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>() with
+    | null ->
+        match assembly.GetName().Version with
+        | null -> "unknown"
+        | version -> version.ToString()
+    | attribute when String.IsNullOrWhiteSpace attribute.InformationalVersion -> "unknown"
+    | attribute -> attribute.InformationalVersion
+
+let private printVersion () =
+    printfn $"sklz {informationalVersion ()}"
 
 let private usage () =
     printfn "sklz — sync local AI skills across CLI tools"
@@ -14,6 +29,7 @@ let private usage () =
     printfn "  sklz sync                          Interactively pick skills + targets to sync"
     printfn "  sklz sync <name> --to claude|codex Copy one skill into the named target folder"
     printfn "                                     (qualify as <source>/<name> if the name is ambiguous)"
+    printfn "  sklz --version, -v                 Show the installed version"
     printfn "  sklz help                          Show this help"
 
 let private unknown (argv: string list) =
@@ -58,6 +74,7 @@ let private run (argv: string list) =
         | None ->
             eprintfn $"Unknown target: {targetStr} (expected 'claude' or 'codex')"
             1
+    | [ "--version" ] | [ "-v" ] -> printVersion (); 0
     | [ "help" ] | [ "--help" ] | [ "-h" ] -> usage (); 0
     | other -> unknown other
 
