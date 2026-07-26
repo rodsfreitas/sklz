@@ -7,9 +7,30 @@ A small terminal app that syncs locally-authored AI skills across CLI tools
 > See `iterations.md` in the design folder for the roadmap and tracking issue
 > [#1](https://github.com/rodsfreitas/sklz/issues/1).
 
-## Quickstart
+## Install
 
-Requires .NET 10 SDK.
+The repo is currently **private**, so releases are only reachable through an
+authenticated `gh`. Once it goes public this collapses to a plain
+`curl -fsSL ... | sh` one-liner; until then:
+
+```bash
+gh api repos/rodsfreitas/sklz/contents/install.sh --jq '.content' | base64 -d | sh
+```
+
+This detects your OS/arch, downloads the matching self-contained binary from
+the latest GitHub release via `gh release download`, and installs it to
+`~/.local/bin` (falling back to `/usr/local/bin`). Pin a specific version with
+`SKLZ_VERSION=v0.2.0`. Requires `gh auth login` once beforehand.
+
+Every push to `main` bumps the version and tags a release automatically based
+on Conventional Commits (`feat` → minor, `fix` → patch, `BREAKING CHANGE` →
+major); a GitHub Actions workflow then builds and attaches binaries for
+macOS (arm64/x64), Linux (x64/arm64), and Windows (x64).
+
+## Build from source
+
+Requires .NET 10 SDK. This is also the path for contributors, or for running
+straight from a checkout without waiting on a release.
 
 ```bash
 dotnet build src/Sklz/Sklz.fsproj
