@@ -46,6 +46,11 @@ dotnet run --project src/Sklz/Sklz.fsproj -- sync
 
 # sync one skill by name; qualify as <source>/<name> if the name is ambiguous
 dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude
+
+# batch: several skills, several targets, or everything
+dotnet run --project src/Sklz/Sklz.fsproj -- sync pp iterate commit --to claude
+dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude,codex
+dotnet run --project src/Sklz/Sklz.fsproj -- sync --all --to claude
 ```
 
 ## Configuration
@@ -91,10 +96,18 @@ source = "~/ai-skills"
 - `sync` — interactive picker grouped by source folder: `<space>` on a folder
   header toggles the whole folder, `<space>` on a skill toggles just that
   skill, then choose targets.
-- `sync <name> --to claude|codex` — copies one skill into the target folder,
-  searching every source. If the name exists in more than one source the
-  command errors and lists the candidates; disambiguate with
+- `sync <name>... --to <targets>` — copies the named skills into the named
+  targets, searching every source. `<targets>` is `claude`, `codex`, or a
+  comma-separated list (`claude,codex`). If a name exists in more than one
+  source the command lists the candidates; disambiguate with
   `sync <source>/<name> --to …`.
+- `sync --all --to <targets>` — copies every skill from every source.
+
+The whole batch is validated before anything is copied: an ambiguous name, an
+unknown skill, or an invalid target aborts with nothing written, and every
+offending name is reported rather than just the first. Each copy prints
+`name → target (created|overwritten)`, followed by a summary count. The command
+exits non-zero if any copy failed.
 
 Drift detection, doctor, symlink strategy, etc. come in later iterations.
 
