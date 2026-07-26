@@ -4,30 +4,34 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  tag:
+  release_please:
+    name: Release Please
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
     outputs:
-      new_tag: ${{ steps.tag.outputs.new_tag }}
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Create or update release
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
-          fetch-depth: 0
-
-      - name: Bump version and push tag
-        id: tag
-        uses: mathieudutour/github-tag-action@v6.2
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          default_bump: patch
-          release_branches: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+          release-type: simple
 
   build:
-    needs: tag
-    if: needs.tag.outputs.new_tag != ''
+    needs: release_please
+    if: needs.release_please.outputs.release_created == 'true'
+    permissions:
+      contents: read
     strategy:
       matrix:
         include:
@@ -72,18 +76,21 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [tag, build]
+    needs: [release_please, build]
+    if: needs.release_please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: Create release
+      - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ needs.tag.outputs.new_tag }}" dist/* \
+          gh release upload "${{ needs.release_please.outputs.tag_name }}" dist/* \
             --repo "${{ github.repository }}" \
-            --generate-notes
+            --clobber
