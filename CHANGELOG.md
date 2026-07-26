@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/rodsfreitas/sklz/compare/v0.1.0...v0.2.0) (2026-07-26)
+
+
+### Features
+
+* **sync:** non-interactive batch sync — multiple skills, multiple targets, --all ([#24](https://github.com/rodsfreitas/sklz/issues/24)) ([ae68c11](https://github.com/rodsfreitas/sklz/commit/ae68c11eb094fddad537c35d09dd9776c2260caf))
+
 ## [0.1.0](https://github.com/rodsfreitas/sklz/compare/v0.0.2...v0.1.0) (2026-07-26)
 
 
