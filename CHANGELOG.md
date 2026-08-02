@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/rodsfreitas/sklz/compare/v0.4.0...v0.5.0) (2026-08-02)
+
+
+### Features
+
+* **sync:** honor configured symlink strategy ([#38](https://github.com/rodsfreitas/sklz/issues/38)) ([334bebd](https://github.com/rodsfreitas/sklz/commit/334bebd1714219dc2e3341f373239f2ffdee4262))
+
 ## [0.4.0](https://github.com/rodsfreitas/sklz/compare/v0.3.0...v0.4.0) (2026-08-02)
 
 
