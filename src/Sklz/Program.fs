@@ -37,7 +37,7 @@ let private sourceUsage =
 let private syncUsage =
     [ "  sklz sync                          Interactively pick skills + targets (needs a TTY)"
       "  sklz sync <name>... --to <targets> Copy the named skills into the named targets"
-      "                                     <targets> is claude, codex, or claude,codex"
+      "                                     <targets> is claude, codex, pi, or a comma-separated list"
       "                                     (qualify as <source>/<name> if the name is ambiguous)"
       "  sklz sync --all --to <targets>     Copy every skill from every source" ]
 
@@ -47,7 +47,7 @@ let private commonUsage =
 
 let private examples =
     [ "Examples:"
-      "  sklz sync pp --to claude,codex           one skill into both targets"
+      "  sklz sync pp --to claude,codex,pi        one skill into all targets"
       "  sklz sync pp iterate commit --to claude  several skills at once"
       "  sklz sync obsidian/pp --to claude        a name that exists in two sources"
       "  sklz sync --all --to claude              every skill, every source" ]
@@ -129,7 +129,7 @@ let rec private parseSyncArgs (acc: SyncArgs) (args: string list) : CommandParse
     | [] -> Parsed acc
     | "--all" :: rest -> parseSyncArgs { acc with All = true } rest
     | "--to" :: value :: rest -> parseSyncArgs { acc with Targets = acc.Targets @ [ value ] } rest
-    | [ "--to" ] -> ParseError "Missing value for --to (expected 'claude' or 'codex')."
+    | [ "--to" ] -> ParseError "Missing value for --to (expected 'claude', 'codex', or 'pi')."
     | arg :: rest when arg.StartsWith "--to=" ->
         parseSyncArgs { acc with Targets = acc.Targets @ [ arg.Substring 5 ] } rest
     | arg :: _ when arg.StartsWith "-" -> ParseError $"Unknown option: {arg}"
@@ -157,11 +157,11 @@ let private sync (args: string list) =
         elif not badTargets.IsEmpty then
             // Every bad target is reported, same as every bad skill name is.
             for t in badTargets do
-                eprintfn $"Unknown target: {t} (expected 'claude' or 'codex')"
+                eprintfn $"Unknown target: {t} (expected 'claude', 'codex', or 'pi')"
 
             1
         elif rawTargets.IsEmpty then
-            eprintfn "Missing --to (expected 'claude' or 'codex')."
+            eprintfn "Missing --to (expected 'claude', 'codex', or 'pi')."
             1
         elif parsed.Names.IsEmpty && not parsed.All then
             eprintfn "No skills given. Pass one or more skill names, or --all."
