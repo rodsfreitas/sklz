@@ -73,7 +73,7 @@ let private listAsTable (inventories: SourceInventory list) : int =
                 printfn "  (no skills)"
             else
                 let rows = ListModel.ofInventory inv |> List.map ListModel.tableCells
-                printfn $"{render ListModel.tableHeaders rows}"
+                render AnsiConsole.Console rows
 
             printfn ""
 

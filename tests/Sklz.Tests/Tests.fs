@@ -3,10 +3,12 @@ module Sklz.Tests
 open System
 open System.IO
 open Xunit
+open Spectre.Console
 open Sklz.Config
 open Sklz.Domain
 open Sklz.Scanner
 open Sklz.Sync
+open Sklz.Table
 
 let private withTempDir action =
     let path = Path.Combine(Path.GetTempPath(), "sklz-tests-" + Guid.NewGuid().ToString("N"))
@@ -26,6 +28,28 @@ let private writeSkill (root: string) (name: string) (contents: string) =
 
 let private writeConfig (path: string) (strategy: string) =
     File.WriteAllText(path, $"[sync]\nstrategy = \"{strategy}\"\n")
+
+[<Fact>]
+let ``list table fits narrow consoles and ellipsizes descriptions`` () =
+    use output = new StringWriter()
+    let settings = AnsiConsoleSettings()
+    settings.Out <- AnsiConsoleOutput(output)
+    settings.Ansi <- AnsiSupport.No
+
+    let console = AnsiConsole.Create(settings)
+    console.Profile.Width <- 60
+
+    render console
+        [ [ "very-long-skill-name-that-will-need-truncation"
+            "This is an exceptionally long description which must be ellipsized rather than wrapped."
+            "2026-08-02"
+            "yes"
+            "no"
+            "yes" ] ]
+
+    let lines = output.ToString().TrimEnd().Split(Environment.NewLine)
+    Assert.All(lines, fun line -> Assert.True(line.Length <= 60, $"Line exceeds the console width: {line}"))
+    Assert.Contains("…", output.ToString())
 
 [<Theory>]
 [<InlineData("copy")>]
