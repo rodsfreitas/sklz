@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/rodsfreitas/sklz/compare/v0.3.0...v0.4.0) (2026-08-02)
+
+
+### Features
+
+* **sync:** add Pi as sync target ([#33](https://github.com/rodsfreitas/sklz/issues/33)) ([a3919e6](https://github.com/rodsfreitas/sklz/commit/a3919e619f54c8531ff55147a09c2ed967d34e0d))
+
 ## [0.3.0](https://github.com/rodsfreitas/sklz/compare/v0.2.0...v0.3.0) (2026-08-02)
 
 
