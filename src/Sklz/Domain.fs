@@ -27,6 +27,18 @@ type SyncStrategy =
     | Copy
     | Symlink
 
+module SyncStrategy =
+    let name =
+        function
+        | Copy -> "copy"
+        | Symlink -> "symlink"
+
+    let tryParse (s: string) =
+        match s.ToLowerInvariant() with
+        | "copy" -> Some Copy
+        | "symlink" -> Some Symlink
+        | _ -> None
+
 type Skill =
     { Name: string
       SourcePath: string

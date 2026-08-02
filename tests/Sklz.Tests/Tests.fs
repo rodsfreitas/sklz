@@ -1,0 +1,129 @@
+module Sklz.Tests
+
+open System
+open System.IO
+open Xunit
+open Sklz.Config
+open Sklz.Domain
+open Sklz.Scanner
+open Sklz.Sync
+
+let private withTempDir action =
+    let path = Path.Combine(Path.GetTempPath(), "sklz-tests-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory path |> ignore
+
+    try
+        action path
+    finally
+        if Directory.Exists path then
+            Directory.Delete(path, recursive = true)
+
+let private writeSkill (root: string) (name: string) (contents: string) =
+    let path = Path.Combine(root, name)
+    Directory.CreateDirectory path |> ignore
+    File.WriteAllText(Path.Combine(path, "SKILL.md"), contents)
+    path
+
+let private writeConfig (path: string) (strategy: string) =
+    File.WriteAllText(path, $"[sync]\nstrategy = \"{strategy}\"\n")
+
+[<Theory>]
+[<InlineData("copy")>]
+[<InlineData("COPY")>]
+[<InlineData("SyMlInK")>]
+let ``sync strategies parse case-insensitively`` (value: string) =
+    let expected = if value.Equals("copy", StringComparison.OrdinalIgnoreCase) then Copy else Symlink
+    Assert.Equal(Some expected, SyncStrategy.tryParse value)
+
+[<Fact>]
+let ``unknown sync strategy is rejected`` () =
+    withTempDir (fun root ->
+        let configPath = Path.Combine(root, "config.toml")
+        writeConfig configPath "symlnik"
+
+        match load configPath with
+        | Error message ->
+            Assert.Contains("symlnik", message)
+            Assert.Contains("copy, symlink", message)
+        | Ok _ -> failwith "Expected invalid strategy to be rejected")
+
+[<Fact>]
+let ``missing sync strategy defaults to copy`` () =
+    withTempDir (fun root ->
+        let configPath = Path.Combine(root, "config.toml")
+        File.WriteAllText(configPath, "[targets.claude]\npath = \"/tmp/skills\"\n")
+
+        match load configPath with
+        | Ok config -> Assert.Equal(Copy, config.SyncStrategy)
+        | Error message -> failwith message)
+
+[<Fact>]
+let ``copy sync creates an independent tree`` () =
+    withTempDir (fun root ->
+        let sourceRoot = Path.Combine(root, "source")
+        let targetRoot = Path.Combine(root, "target")
+        let source = writeSkill sourceRoot "skill" "original"
+        Directory.CreateDirectory(Path.Combine(source, "nested")) |> ignore
+        File.WriteAllText(Path.Combine(source, "nested", "data.txt"), "nested")
+
+        let outcome = syncSkill Copy source targetRoot "skill"
+        let target = Path.Combine(targetRoot, "skill")
+
+        Assert.Equal(Created, outcome)
+        Assert.Equal("original", File.ReadAllText(Path.Combine(target, "SKILL.md")))
+        Assert.Equal("nested", File.ReadAllText(Path.Combine(target, "nested", "data.txt")))
+        File.WriteAllText(Path.Combine(source, "SKILL.md"), "changed")
+        Assert.Equal("original", File.ReadAllText(Path.Combine(target, "SKILL.md"))))
+
+[<Fact>]
+let ``symlink sync creates a live link recognized by list`` () =
+    withTempDir (fun root ->
+        let sourceRoot = Path.Combine(root, "source")
+        let targetRoot = Path.Combine(root, "target")
+        let source = writeSkill sourceRoot "skill" "original"
+
+        // Sources may be configured relative to the working directory, while
+        // directory links resolve relative targets from their destination.
+        let relativeSource = Path.GetRelativePath(Directory.GetCurrentDirectory(), source)
+        let outcome = syncSkill Symlink relativeSource targetRoot "skill"
+        let target = Path.Combine(targetRoot, "skill")
+
+        Assert.Equal(Created, outcome)
+        Assert.True(File.GetAttributes(target).HasFlag(FileAttributes.ReparsePoint))
+        Assert.True(isInstalled targetRoot "skill")
+        File.WriteAllText(Path.Combine(source, "SKILL.md"), "changed")
+        Assert.Equal("changed", File.ReadAllText(Path.Combine(target, "SKILL.md"))))
+
+[<Fact>]
+let ``sync overwrites a real directory without leftovers`` () =
+    withTempDir (fun root ->
+        let source = writeSkill (Path.Combine(root, "source")) "skill" "replacement"
+        let targetRoot = Path.Combine(root, "target")
+        let existing = writeSkill targetRoot "skill" "old"
+        File.WriteAllText(Path.Combine(existing, "stale.txt"), "stale")
+
+        let outcome = syncSkill Symlink source targetRoot "skill"
+        let target = Path.Combine(targetRoot, "skill")
+
+        Assert.Equal(Overwritten, outcome)
+        Assert.True(File.GetAttributes(target).HasFlag(FileAttributes.ReparsePoint))
+        Assert.False(File.Exists(Path.Combine(target, "stale.txt"))))
+
+[<Fact>]
+let ``sync replaces valid and broken symlinks without touching their targets`` () =
+    withTempDir (fun root ->
+        let source = writeSkill (Path.Combine(root, "source")) "skill" "replacement"
+        let targetRoot = Path.Combine(root, "target")
+        Directory.CreateDirectory targetRoot |> ignore
+        let target = Path.Combine(targetRoot, "skill")
+        let priorSource = writeSkill (Path.Combine(root, "prior-source")) "prior" "keep"
+        Directory.CreateSymbolicLink(target, priorSource) |> ignore
+
+        Assert.Equal(Overwritten, syncSkill Symlink source targetRoot "skill")
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(priorSource, "SKILL.md")))
+
+        Directory.Delete target
+        Directory.CreateSymbolicLink(target, Path.Combine(root, "missing")) |> ignore
+
+        Assert.Equal(Overwritten, syncSkill Symlink source targetRoot "skill")
+        Assert.True(isInstalled targetRoot "skill"))

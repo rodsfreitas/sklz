@@ -100,13 +100,13 @@ let private outcomeLabel =
     | Sync.Created -> "created"
     | Sync.Overwritten -> "overwritten"
 
-/// Copy one skill into one target, reporting the result line. Returns the
-/// outcome, or None if the copy blew up (bad permissions, disk full, …).
+/// Sync one skill into one target, reporting the result line. Returns the
+/// outcome, or None if the write blew up (bad permissions, disk full, …).
 let private runOneSync (cfg: AppConfig) (skill: Skill) (target: Target) : Sync.SyncOutcome option =
     let parent = Sync.targetRoot cfg target
 
     try
-        let outcome = Sync.copySkill skill.SourcePath parent skill.Name
+        let outcome = Sync.syncSkill cfg.SyncStrategy skill.SourcePath parent skill.Name
         printfn $"  {skill.Name} → {Target.name target} ({outcomeLabel outcome})"
         Some outcome
     with ex ->

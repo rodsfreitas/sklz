@@ -79,6 +79,7 @@ path = "~/.codex/skills"
 path = "~/.pi/agent/skills"
 
 [sync]
+# "copy" (default) or "symlink"
 strategy = "copy"
 ```
 
@@ -108,13 +109,14 @@ source = "~/ai-skills"
 - `sync` — interactive picker grouped by source folder: `<space>` on a folder
   header toggles the whole folder, `<space>` on a skill toggles just that
   skill, then choose targets.
-- `sync <name>... --to <targets>` — copies the named skills into the named
+- `sync <name>... --to <targets>` — installs the named skills into the named
   targets, searching every source. `<targets>` is `claude`, `codex`, `pi`, or a
   comma-separated list (`claude,codex,pi`). Pi defaults to `~/.pi/agent/skills`.
   If a name exists in more than one
   source the command lists the candidates; disambiguate with
-  `sync <source>/<name> --to …`.
-- `sync --all --to <targets>` — copies every skill from every source.
+  `sync <source>/<name> --to …`. The `[sync] strategy` controls whether skills
+  are copied (the default) or directory-symlinked.
+- `sync --all --to <targets>` — installs every skill from every source.
 
 The whole batch is validated before anything is copied: an ambiguous name, an
 unknown skill, or an invalid target aborts with nothing written, and every
