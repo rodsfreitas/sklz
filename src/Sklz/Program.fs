@@ -31,6 +31,9 @@ let private listUsage =
     [ "  sklz list                          List source skills and their install status"
       "  sklz list --json                   Same, as a JSON array on stdout (untruncated)" ]
 
+let private sourceUsage =
+    [ "  sklz source add <name> <path>      Add a named skill source to the config" ]
+
 let private syncUsage =
     [ "  sklz sync                          Interactively pick skills + targets (needs a TTY)"
       "  sklz sync <name>... --to <targets> Copy the named skills into the named targets"
@@ -63,7 +66,7 @@ let private writeUsage (writer: string -> unit) lines =
     lines |> List.iter writer
 
 let private usage writer =
-    banner @ initUsage @ listUsage @ syncUsage @ commonUsage @ [ "" ] @ examples @ [ "" ] @ scriptingNotes
+    banner @ initUsage @ listUsage @ sourceUsage @ syncUsage @ commonUsage @ [ "" ] @ examples @ [ "" ] @ scriptingNotes
     |> writeUsage writer
 
 let private listHelp writer =
@@ -171,6 +174,21 @@ let private run (argv: string list) =
     match argv with
     | [] -> usage writeOut; 0
     | [ "init" ] -> init ()
+    | [ "source"; "add"; name; path ] -> addSource name path
+    | [ "source"; "add"; "--help" ]
+    | [ "source"; "--help" ]
+    | [ "help"; "source" ] ->
+        banner @ sourceUsage |> writeUsage writeOut
+        0
+    | [ "source"; "add" ]
+    | [ "source"; "add"; _ ] ->
+        eprintfn "Missing arguments: expected <name> <path>."
+        1
+    | "source" :: "add" :: arg :: _ -> unknownArg "source add" arg
+    | "source" :: arg :: _ -> unknownArg "source" arg
+    | [ "source" ] ->
+        eprintfn "Missing source subcommand: expected 'add'."
+        1
     | "list" :: rest ->
         match parseListArgs rest with
         | Parsed opts -> list opts

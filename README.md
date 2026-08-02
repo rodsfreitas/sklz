@@ -41,6 +41,9 @@ dotnet run --project src/Sklz/Sklz.fsproj -- init
 # list source skills + per-target install state
 dotnet run --project src/Sklz/Sklz.fsproj -- list
 
+# add Pi's global skills folder as a named source
+dotnet run --project src/Sklz/Sklz.fsproj -- source add pi ~/.pi/agent/skills
+
 # interactively pick skills (grouped by source folder) + targets to sync
 dotnet run --project src/Sklz/Sklz.fsproj -- sync
 
@@ -76,6 +79,10 @@ path = "~/.codex/skills"
 strategy = "copy"
 ```
 
+Add a named source without editing TOML with `sklz source add <name> <path>`.
+The folder must already exist; for Pi global skills, use
+`sklz source add pi ~/.pi/agent/skills`.
+
 The legacy single-source form still works and is treated as one source named
 `default`:
 
@@ -88,6 +95,8 @@ source = "~/ai-skills"
 
 - `init` — writes `~/.skill-sync/config.toml` with default paths if it doesn't
   already exist.
+- `source add <name> <path>` — adds an existing folder as a named source while
+  preserving the rest of the config file.
 - `list` — scans each configured source folder for `{skill}/SKILL.md`, parses
   optional YAML frontmatter (`name`, `description`, `dateAdded`), and renders
   one table per source showing whether each skill is also present under the

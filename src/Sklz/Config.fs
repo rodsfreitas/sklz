@@ -157,3 +157,35 @@ let load (path: string) : Result<AppConfig, string> =
                   SyncStrategy = get [ "sync"; "strategy" ] defaultConfig.SyncStrategy }
         with ex ->
             Error($"Failed to parse {path}: {ex.Message}")
+
+let private isValidSourceName (name: string) =
+    not (String.IsNullOrWhiteSpace name)
+    && name |> Seq.forall (fun c -> Char.IsLetterOrDigit c || c = '-' || c = '_')
+
+/// Add a source section without rewriting the rest of the user's TOML file.
+let addSource (configFile: string) (name: string) (sourcePath: string) : Result<string, string> =
+    if not (isValidSourceName name) then
+        Error("Source name must contain only letters, numbers, hyphens, or underscores.")
+    elif String.IsNullOrWhiteSpace sourcePath then
+        Error("Source path cannot be empty.")
+    elif sourcePath.Contains('"') || sourcePath.Contains('\n') || sourcePath.Contains('\r') then
+        Error("Source path cannot contain quotes or newlines.")
+    else
+        match load configFile with
+        | Error msg -> Error msg
+        | Ok cfg when cfg.Sources |> List.exists (fun source -> source.Name = name) ->
+            Error($"A source named '{name}' already exists in config.")
+        | Ok _ ->
+            let path = sourcePath |> expandHome |> Path.GetFullPath
+
+            if not (Directory.Exists path) then
+                Error($"Source folder does not exist: {path}")
+            else
+                try
+                    let prefix =
+                        if File.ReadAllText(configFile).EndsWith("\n") then "\n" else "\n\n"
+
+                    File.AppendAllText(configFile, $"{prefix}[sources.{name}]\npath = \"{path}\"\n")
+                    Ok path
+                with ex ->
+                    Error($"Failed to update {configFile}: {ex.Message}")
