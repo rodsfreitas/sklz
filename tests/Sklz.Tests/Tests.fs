@@ -2,6 +2,7 @@ module Sklz.Tests
 
 open System
 open System.IO
+open System.Text.RegularExpressions
 open Xunit
 open Spectre.Console
 open Sklz.Config
@@ -29,6 +30,9 @@ let private writeSkill (root: string) (name: string) (contents: string) =
 let private writeConfig (path: string) (strategy: string) =
     File.WriteAllText(path, $"[sync]\nstrategy = \"{strategy}\"\n")
 
+let private withoutAnsi (text: string) =
+    Regex.Replace(text, "\\u001B\\[[0-?]*[ -/]*[@-~]", "")
+
 [<Fact>]
 let ``list table fits narrow consoles and ellipsizes descriptions`` () =
     use output = new StringWriter()
@@ -47,7 +51,7 @@ let ``list table fits narrow consoles and ellipsizes descriptions`` () =
             "no"
             "yes" ] ]
 
-    let lines = output.ToString().TrimEnd().Split(Environment.NewLine)
+    let lines = output.ToString() |> withoutAnsi |> fun text -> text.TrimEnd().Split(Environment.NewLine)
     Assert.All(lines, fun line -> Assert.True(line.Length <= 60, $"Line exceeds the console width: {line}"))
     Assert.Contains("…", output.ToString())
 
@@ -66,11 +70,14 @@ let ``source rule escapes markup and abbreviates home paths`` () =
         renderSource console "source[personal]" path
         output.ToString()
 
-    let wideOutput = renderSourceAt 80
-    Assert.Contains("source[personal]", wideOutput)
-    Assert.Contains("~/skills[personal]", wideOutput)
+    let expectedPath =
+        "~" + Path.DirectorySeparatorChar.ToString() + "skills[personal]"
 
-    let narrowOutput = renderSourceAt 60
+    let wideOutput = renderSourceAt 80 |> withoutAnsi
+    Assert.Contains("source[personal]", wideOutput)
+    Assert.Contains(expectedPath, wideOutput)
+
+    let narrowOutput = renderSourceAt 60 |> withoutAnsi
     Assert.Contains("source[personal]", narrowOutput)
     Assert.DoesNotContain("skills[personal]", narrowOutput)
 
