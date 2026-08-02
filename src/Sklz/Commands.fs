@@ -263,67 +263,81 @@ let syncInteractive () : int =
                 printfn "No skills found in any configured source."
                 0
             else
-                let skillPrompt = MultiSelectionPrompt<string>()
+                let backToSkills = "__sklz_back_to_skills__"
 
-                skillPrompt.Title <- "Select skills to sync"
-                skillPrompt.PageSize <- 15
-                skillPrompt.InstructionsText <- "[grey]<space> toggle skill or whole folder, <enter> confirm[/]"
+                let rec chooseSkills selectedKeys =
+                    let skillPrompt = MultiSelectionPrompt<string>()
 
-                skillPrompt.Converter <-
-                    (fun value ->
-                        match Map.tryFind value byKey with
-                        | Some item -> item.Skill.Name + statusSuffix item
-                        // Not a skill key, so it's a group header: a source name.
-                        | None -> $"[bold]{value}[/]")
+                    skillPrompt.Title <- "Select skills to sync"
+                    skillPrompt.PageSize <- 15
+                    skillPrompt.InstructionsText <- "[grey]<space> toggle skill or whole folder, <enter> confirm[/]"
 
-                match inventories with
-                | [ single ] ->
-                    // A single source needs no group layer.
-                    for item in single.Items do
-                        skillPrompt.AddChoice(key single.Source.Name item) |> ignore
-                | _ ->
-                    for inv in inventories do
-                        let keys = inv.Items |> List.map (key inv.Source.Name)
-                        skillPrompt.AddChoiceGroup(inv.Source.Name, keys) |> ignore
+                    skillPrompt.Converter <-
+                        (fun value ->
+                            match Map.tryFind value byKey with
+                            | Some item -> item.Skill.Name + statusSuffix item
+                            // Not a skill key, so it's a group header: a source name.
+                            | None -> $"[bold]{value}[/]")
 
-                let chosenKeys =
-                    AnsiConsole.Prompt(skillPrompt)
-                    |> Seq.filter (fun v -> Map.containsKey v byKey)
-                    |> List.ofSeq
+                    match inventories with
+                    | [ single ] ->
+                        // A single source needs no group layer.
+                        for item in single.Items do
+                            skillPrompt.AddChoice(key single.Source.Name item) |> ignore
+                    | _ ->
+                        for inv in inventories do
+                            let keys = inv.Items |> List.map (key inv.Source.Name)
+                            skillPrompt.AddChoiceGroup(inv.Source.Name, keys) |> ignore
 
-                if List.isEmpty chosenKeys then
-                    printfn "No skills selected. Nothing to do."
-                    0
-                else
+                    for selectedKey in selectedKeys do
+                        skillPrompt.Select(selectedKey) |> ignore
+
+                    let chosenKeys =
+                        AnsiConsole.Prompt(skillPrompt)
+                        |> Seq.filter (fun v -> Map.containsKey v byKey)
+                        |> List.ofSeq
+
+                    if List.isEmpty chosenKeys then
+                        printfn "No skills selected. Nothing to do."
+                        0
+                    else
+                        chooseTargets chosenKeys
+
+                and chooseTargets chosenKeys =
                     let targetPrompt = MultiSelectionPrompt<string>()
                     targetPrompt.Title <- "Sync to which targets?"
                     targetPrompt.PageSize <- 5
-                    targetPrompt.InstructionsText <- "[grey]<space> toggle, <enter> confirm[/]"
+                    targetPrompt.InstructionsText <- "[grey]<space> toggle, <enter> confirm, <esc> back[/]"
                     targetPrompt.AddChoices([| "claude"; "codex"; "pi" |]) |> ignore
+                    targetPrompt.AddCancelResult(backToSkills) |> ignore
 
-                    let chosenTargets =
-                        AnsiConsole.Prompt(targetPrompt)
-                        |> Seq.choose Target.tryParse
-                        |> List.ofSeq
+                    let chosenTargetNames = AnsiConsole.Prompt(targetPrompt) |> List.ofSeq
 
-                    if List.isEmpty chosenTargets then
-                        printfn "No targets selected. Nothing to do."
-                        0
+                    if chosenTargetNames = [ backToSkills ] then
+                        chooseSkills chosenKeys
                     else
-                        let chosenSkills =
-                            chosenKeys
-                            |> List.choose (fun k -> Map.tryFind k byKey |> Option.map (fun item -> item.Skill))
+                        let chosenTargets = chosenTargetNames |> List.choose Target.tryParse
 
-                        printfn ""
+                        if List.isEmpty chosenTargets then
+                            printfn "No targets selected. Nothing to do."
+                            0
+                        else
+                            let chosenSkills =
+                                chosenKeys
+                                |> List.choose (fun k -> Map.tryFind k byKey |> Option.map (fun item -> item.Skill))
 
-                        let skillCount = List.length chosenSkills
-                        let targetCount = List.length chosenTargets
-                        printfn $"Syncing {skillCount} skill(s) to {targetCount} target(s):"
+                            printfn ""
 
-                        // runOneSync now reports an outcome for batch summaries;
-                        // the interactive path prints per-skill lines as it goes.
-                        for skill in chosenSkills do
-                            for target in chosenTargets do
-                                runOneSync cfg skill target |> ignore
+                            let skillCount = List.length chosenSkills
+                            let targetCount = List.length chosenTargets
+                            printfn $"Syncing {skillCount} skill(s) to {targetCount} target(s):"
 
-                        0
+                            // runOneSync now reports an outcome for batch summaries;
+                            // the interactive path prints per-skill lines as it goes.
+                            for skill in chosenSkills do
+                                for target in chosenTargets do
+                                    runOneSync cfg skill target |> ignore
+
+                            0
+
+                chooseSkills []
