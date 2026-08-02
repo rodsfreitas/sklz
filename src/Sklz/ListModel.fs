@@ -41,12 +41,9 @@ let ofInventories (inventories: SourceInventory list) : ListRow list =
 
 // ---- table view -------------------------------------------------------------
 
-let tableHeaders = [ "Skill"; "Description"; "Date Added"; "Claude"; "Codex"; "Pi" ]
-
 let private yesNo b = if b then "yes" else "no"
 
-/// Cells for one table row, in [tableHeaders] order. The table renderer does
-/// its own width clamping and truncation.
+/// Cells for one list-table row. The table renderer sizes and truncates them.
 let tableCells (row: ListRow) : string list =
     [ row.Name
       row.Description |> Option.defaultValue ""

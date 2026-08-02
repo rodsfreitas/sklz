@@ -1,59 +1,78 @@
 module Sklz.Table
 
 open System
+open Spectre.Console
+open Spectre.Console.Rendering
 
-let private truncate (max: int) (s: string) =
-    if s.Length <= max then s
-    elif max <= 1 then s.Substring(0, max)
-    else s.Substring(0, max - 1) + "…"
+let private truncate width (value: string) =
+    if value.Length <= width then value
+    elif width <= 1 then "…"
+    else value.Substring(0, width - 1) + "…"
 
-/// Render a simple bordered table. Each row must have the same arity as [headers].
-/// Column width is computed per-column with a min/max clamp.
-let render (headers: string list) (rows: string list list) : string =
-    let minWidth = 3
-    let maxWidth = 60
+let private statusCell unicode value : IRenderable =
+    match unicode, value with
+    | true, "yes" -> Markup("[bold green]✓[/]") :> IRenderable
+    | false, "yes" -> Markup("[bold]+[/]") :> IRenderable
+    | true, _ -> Markup("[dim]·[/]") :> IRenderable
+    | false, _ -> Markup("[dim]-[/]") :> IRenderable
 
-    let widths =
-        headers
-        |> List.mapi (fun i h ->
-            let cellWidths =
-                rows |> List.map (fun r -> (List.item i r).Length)
+/// Render a source label with enough hierarchy to distinguish adjacent tables.
+let renderSource (console: IAnsiConsole) (name: string) (path: string) : unit =
+    let home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
 
-            (h.Length :: cellWidths) |> List.max |> max minWidth |> min maxWidth)
+    let displayPath =
+        if path.StartsWith(home, StringComparison.Ordinal) then
+            "~" + path.Substring(home.Length)
+        else
+            path
 
-    let pad (w: int) (s: string) =
-        let t = truncate w s
-        t + String.replicate (w - t.Length) " "
+    let title =
+        if console.Profile.Width < 70 then
+            $"[bold]{Markup.Escape(name)}[/]"
+        else
+            $"[bold]{Markup.Escape(name)}[/] [dim]({Markup.Escape(displayPath)})[/]"
 
-    let line () =
-        widths
-        |> List.map (fun w -> String.replicate (w + 2) "─")
-        |> String.concat "┼"
-        |> fun s -> "├" + s + "┤"
+    let rule = Rule(title)
+    rule.Justification <- Justify.Left
+    console.Write(rule)
 
-    let topLine () =
-        widths
-        |> List.map (fun w -> String.replicate (w + 2) "─")
-        |> String.concat "┬"
-        |> fun s -> "┌" + s + "┐"
+/// Render a Spectre table that fits the supplied console. Status columns have
+/// bounded widths; the description receives all remaining space after a
+/// bounded skill-name column. Cells are truncated before rendering so they
+/// stay on one line at narrow widths.
+let render (console: IAnsiConsole) (rows: string list list) : unit =
+    let width = max 60 console.Profile.Width
+    let dateWidth, claudeWidth, codexWidth, piWidth = 10, 6, 5, 3
+    let statusWidth = dateWidth + claudeWidth + codexWidth + piWidth
+    // Six columns add twelve padding cells and the rounded border adds seven.
+    let remaining = width - 19 - statusWidth
+    let skillWidth = min 24 (max 5 (remaining / 3))
+    let descriptionWidth = remaining - skillWidth
+    let cellWidths = [ skillWidth; descriptionWidth; dateWidth; claudeWidth; codexWidth; piWidth ]
 
-    let bottomLine () =
-        widths
-        |> List.map (fun w -> String.replicate (w + 2) "─")
-        |> String.concat "┴"
-        |> fun s -> "└" + s + "┘"
+    let table = Table()
+    table.Border <- TableBorder.Rounded
+    table.Expand <- true
 
-    let renderRow (cells: string list) =
-        cells
-        |> List.mapi (fun i c -> " " + pad widths.[i] c + " ")
-        |> String.concat "│"
-        |> fun s -> "│" + s + "│"
+    [ "[bold]Skill[/]", skillWidth
+      "[bold]Description[/]", descriptionWidth
+      "[bold]Date Added[/]", dateWidth ]
+    |> List.iter (fun (header, columnWidth) -> table.AddColumn(TableColumn(header).Width(columnWidth)) |> ignore)
 
-    let body =
-        [ topLine ()
-          renderRow headers
-          line ()
-          yield! rows |> List.map renderRow
-          bottomLine () ]
+    [ "[bold]Claude[/]", claudeWidth
+      "[bold]Codex[/]", codexWidth
+      "[bold]Pi[/]", piWidth ]
+    |> List.iter (fun (header, columnWidth) -> table.AddColumn(TableColumn(header).Width(columnWidth).Centered()) |> ignore)
 
-    String.concat "\n" body
+    let unicode = console.Profile.Capabilities.Unicode
+
+    for cells in rows do
+        let renderedCells =
+            cells
+            |> List.mapi (fun i cell ->
+                if i >= 3 then statusCell unicode cell
+                else Text(truncate cellWidths.[i] cell) :> IRenderable)
+
+        table.AddRow(renderedCells) |> ignore
+
+    console.Write(table)

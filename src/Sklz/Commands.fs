@@ -67,13 +67,13 @@ let private listAsTable (inventories: SourceInventory list) : int =
         0
     else
         for inv in inventories do
-            printfn $"Source: {inv.Source.Name} ({inv.Source.Path})"
+            renderSource AnsiConsole.Console inv.Source.Name inv.Source.Path
 
             if List.isEmpty inv.Items then
                 printfn "  (no skills)"
             else
                 let rows = ListModel.ofInventory inv |> List.map ListModel.tableCells
-                printfn $"{render ListModel.tableHeaders rows}"
+                render AnsiConsole.Console rows
 
             printfn ""
 

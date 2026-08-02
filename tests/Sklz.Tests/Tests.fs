@@ -2,11 +2,14 @@ module Sklz.Tests
 
 open System
 open System.IO
+open System.Text.RegularExpressions
 open Xunit
+open Spectre.Console
 open Sklz.Config
 open Sklz.Domain
 open Sklz.Scanner
 open Sklz.Sync
+open Sklz.Table
 
 let private withTempDir action =
     let path = Path.Combine(Path.GetTempPath(), "sklz-tests-" + Guid.NewGuid().ToString("N"))
@@ -26,6 +29,80 @@ let private writeSkill (root: string) (name: string) (contents: string) =
 
 let private writeConfig (path: string) (strategy: string) =
     File.WriteAllText(path, $"[sync]\nstrategy = \"{strategy}\"\n")
+
+let private withoutAnsi (text: string) =
+    Regex.Replace(text, "\\u001B\\[[0-?]*[ -/]*[@-~]", "")
+
+[<Fact>]
+let ``list table fits narrow consoles and ellipsizes descriptions`` () =
+    use output = new StringWriter()
+    let settings = AnsiConsoleSettings()
+    settings.Out <- AnsiConsoleOutput(output)
+    settings.Ansi <- AnsiSupport.No
+
+    let console = AnsiConsole.Create(settings)
+    console.Profile.Width <- 60
+
+    render console
+        [ [ "very-long-skill-name-that-will-need-truncation"
+            "This is an exceptionally long description which must be ellipsized rather than wrapped."
+            "2026-08-02"
+            "yes"
+            "no"
+            "yes" ] ]
+
+    let lines = output.ToString() |> withoutAnsi |> fun text -> text.TrimEnd().Split(Environment.NewLine)
+    Assert.All(lines, fun line -> Assert.True(line.Length <= 60, $"Line exceeds the console width: {line}"))
+    Assert.Contains("…", output.ToString())
+
+[<Fact>]
+let ``source rule escapes markup and abbreviates home paths`` () =
+    let renderSourceAt width =
+        use output = new StringWriter()
+        let settings = AnsiConsoleSettings()
+        settings.Out <- AnsiConsoleOutput(output)
+        settings.Ansi <- AnsiSupport.No
+
+        let console = AnsiConsole.Create(settings)
+        console.Profile.Width <- width
+
+        let path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "skills[personal]")
+        renderSource console "source[personal]" path
+        output.ToString()
+
+    let expectedPath =
+        "~" + Path.DirectorySeparatorChar.ToString() + "skills[personal]"
+
+    let wideOutput = renderSourceAt 80 |> withoutAnsi
+    Assert.Contains("source[personal]", wideOutput)
+    Assert.Contains(expectedPath, wideOutput)
+
+    let narrowOutput = renderSourceAt 60 |> withoutAnsi
+    Assert.Contains("source[personal]", narrowOutput)
+    Assert.DoesNotContain("skills[personal]", narrowOutput)
+
+[<Fact>]
+let ``list table uses accessible status glyphs with an ASCII fallback`` () =
+    let renderStatuses unicode =
+        use output = new StringWriter()
+        let settings = AnsiConsoleSettings()
+        settings.Out <- AnsiConsoleOutput(output)
+        settings.Ansi <- AnsiSupport.No
+
+        let console = AnsiConsole.Create(settings)
+        console.Profile.Width <- 80
+        console.Profile.Capabilities.Unicode <- unicode
+
+        render console [ [ "skill"; "description"; "2026-08-02"; "yes"; "no"; "yes" ] ]
+        output.ToString()
+
+    let unicodeOutput = renderStatuses true
+    Assert.Contains("✓", unicodeOutput)
+    Assert.Contains("·", unicodeOutput)
+
+    let asciiOutput = renderStatuses false
+    Assert.Contains("+", asciiOutput)
+    Assert.Contains("-", asciiOutput)
 
 [<Theory>]
 [<InlineData("copy")>]
