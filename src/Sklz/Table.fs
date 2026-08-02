@@ -8,6 +8,13 @@ let private truncate width (value: string) =
     elif width <= 1 then "…"
     else value.Substring(0, width - 1) + "…"
 
+let private statusCell unicode value : IRenderable =
+    match unicode, value with
+    | true, "yes" -> Markup("[bold green]✓[/]") :> IRenderable
+    | false, "yes" -> Markup("[bold]+[/]") :> IRenderable
+    | true, _ -> Markup("[dim]·[/]") :> IRenderable
+    | false, _ -> Markup("[dim]-[/]") :> IRenderable
+
 /// Render a Spectre table that fits the supplied console. Status columns have
 /// bounded widths; the description receives all remaining space after a
 /// bounded skill-name column. Cells are truncated before rendering so they
@@ -28,16 +35,22 @@ let render (console: IAnsiConsole) (rows: string list list) : unit =
 
     [ "[bold]Skill[/]", skillWidth
       "[bold]Description[/]", descriptionWidth
-      "[bold]Date Added[/]", dateWidth
-      "[bold]Claude[/]", claudeWidth
+      "[bold]Date Added[/]", dateWidth ]
+    |> List.iter (fun (header, columnWidth) -> table.AddColumn(TableColumn(header).Width(columnWidth)) |> ignore)
+
+    [ "[bold]Claude[/]", claudeWidth
       "[bold]Codex[/]", codexWidth
       "[bold]Pi[/]", piWidth ]
-    |> List.iter (fun (header, columnWidth) -> table.AddColumn(TableColumn(header).Width(columnWidth)) |> ignore)
+    |> List.iter (fun (header, columnWidth) -> table.AddColumn(TableColumn(header).Width(columnWidth).Centered()) |> ignore)
+
+    let unicode = console.Profile.Capabilities.Unicode
 
     for cells in rows do
         let renderedCells =
             cells
-            |> List.mapi (fun i cell -> Text(truncate cellWidths.[i] cell) :> IRenderable)
+            |> List.mapi (fun i cell ->
+                if i >= 3 then statusCell unicode cell
+                else Text(truncate cellWidths.[i] cell) :> IRenderable)
 
         table.AddRow(renderedCells) |> ignore
 

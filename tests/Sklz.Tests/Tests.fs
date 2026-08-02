@@ -51,6 +51,29 @@ let ``list table fits narrow consoles and ellipsizes descriptions`` () =
     Assert.All(lines, fun line -> Assert.True(line.Length <= 60, $"Line exceeds the console width: {line}"))
     Assert.Contains("…", output.ToString())
 
+[<Fact>]
+let ``list table uses accessible status glyphs with an ASCII fallback`` () =
+    let renderStatuses unicode =
+        use output = new StringWriter()
+        let settings = AnsiConsoleSettings()
+        settings.Out <- AnsiConsoleOutput(output)
+        settings.Ansi <- AnsiSupport.No
+
+        let console = AnsiConsole.Create(settings)
+        console.Profile.Width <- 80
+        console.Profile.Capabilities.Unicode <- unicode
+
+        render console [ [ "skill"; "description"; "2026-08-02"; "yes"; "no"; "yes" ] ]
+        output.ToString()
+
+    let unicodeOutput = renderStatuses true
+    Assert.Contains("✓", unicodeOutput)
+    Assert.Contains("·", unicodeOutput)
+
+    let asciiOutput = renderStatuses false
+    Assert.Contains("+", asciiOutput)
+    Assert.Contains("-", asciiOutput)
+
 [<Theory>]
 [<InlineData("copy")>]
 [<InlineData("COPY")>]
