@@ -1,5 +1,6 @@
 module Sklz.Sync
 
+open System
 open System.IO
 open Sklz.Config
 open Sklz.Domain
@@ -48,7 +49,13 @@ let private removeEntry (path: string) =
     if isRealDirectory path then
         Directory.Delete(path, recursive = true)
     elif entryExists path then
-        File.Delete path
+        // File.Delete unlinks file links and works for directory links on
+        // Unix. On Windows it rejects directory links, which Directory.Delete
+        // removes without traversing their target.
+        try
+            File.Delete path
+        with :? UnauthorizedAccessException ->
+            Directory.Delete path
 
 let private prepareTarget (targetParent: string) (skillName: string) =
     let target = Path.Combine(targetParent, skillName)
