@@ -122,7 +122,7 @@ let ``sync replaces valid and broken symlinks without touching their targets`` (
         Assert.Equal(Overwritten, syncSkill Symlink source targetRoot "skill")
         Assert.Equal("keep", File.ReadAllText(Path.Combine(priorSource, "SKILL.md")))
 
-        File.Delete target
+        Directory.Delete target
         Directory.CreateSymbolicLink(target, Path.Combine(root, "missing")) |> ignore
 
         Assert.Equal(Overwritten, syncSkill Symlink source targetRoot "skill")
