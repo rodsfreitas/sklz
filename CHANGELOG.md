@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/rodsfreitas/sklz/compare/v0.2.0...v0.3.0) (2026-08-02)
+
+
+### Features
+
+* **config:** add source from CLI ([#31](https://github.com/rodsfreitas/sklz/issues/31)) ([3c27181](https://github.com/rodsfreitas/sklz/commit/3c27181b54a05b1c0c66a36d042e4af302dc443b))
+
 ## [0.2.0](https://github.com/rodsfreitas/sklz/compare/v0.1.0...v0.2.0) (2026-07-26)
 
 
