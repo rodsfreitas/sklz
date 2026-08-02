@@ -1,5 +1,6 @@
 module Sklz.Table
 
+open System
 open Spectre.Console
 open Spectre.Console.Rendering
 
@@ -14,6 +15,26 @@ let private statusCell unicode value : IRenderable =
     | false, "yes" -> Markup("[bold]+[/]") :> IRenderable
     | true, _ -> Markup("[dim]·[/]") :> IRenderable
     | false, _ -> Markup("[dim]-[/]") :> IRenderable
+
+/// Render a source label with enough hierarchy to distinguish adjacent tables.
+let renderSource (console: IAnsiConsole) (name: string) (path: string) : unit =
+    let home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+
+    let displayPath =
+        if path.StartsWith(home, StringComparison.Ordinal) then
+            "~" + path.Substring(home.Length)
+        else
+            path
+
+    let title =
+        if console.Profile.Width < 70 then
+            $"[bold]{Markup.Escape(name)}[/]"
+        else
+            $"[bold]{Markup.Escape(name)}[/] [dim]({Markup.Escape(displayPath)})[/]"
+
+    let rule = Rule(title)
+    rule.Justification <- Justify.Left
+    console.Write(rule)
 
 /// Render a Spectre table that fits the supplied console. Status columns have
 /// bounded widths; the description receives all remaining space after a

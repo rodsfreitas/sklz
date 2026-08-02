@@ -52,6 +52,29 @@ let ``list table fits narrow consoles and ellipsizes descriptions`` () =
     Assert.Contains("…", output.ToString())
 
 [<Fact>]
+let ``source rule escapes markup and abbreviates home paths`` () =
+    let renderSourceAt width =
+        use output = new StringWriter()
+        let settings = AnsiConsoleSettings()
+        settings.Out <- AnsiConsoleOutput(output)
+        settings.Ansi <- AnsiSupport.No
+
+        let console = AnsiConsole.Create(settings)
+        console.Profile.Width <- width
+
+        let path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "skills[personal]")
+        renderSource console "source[personal]" path
+        output.ToString()
+
+    let wideOutput = renderSourceAt 80
+    Assert.Contains("source[personal]", wideOutput)
+    Assert.Contains("~/skills[personal]", wideOutput)
+
+    let narrowOutput = renderSourceAt 60
+    Assert.Contains("source[personal]", narrowOutput)
+    Assert.DoesNotContain("skills[personal]", narrowOutput)
+
+[<Fact>]
 let ``list table uses accessible status glyphs with an ASCII fallback`` () =
     let renderStatuses unicode =
         use output = new StringWriter()
