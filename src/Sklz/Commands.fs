@@ -19,6 +19,15 @@ let init () : int =
         printfn $"Config already exists at {configPath ()} — leaving it alone."
         0
 
+let addSource (name: string) (path: string) : int =
+    match Sklz.Config.addSource (configPath ()) name path with
+    | Ok addedPath ->
+        printfn $"Added source '{name}': {addedPath}"
+        0
+    | Error msg ->
+        eprintfn $"{msg}"
+        1
+
 let private yesNo b = if b then "yes" else "no"
 
 type ListOptions = { Json: bool }
