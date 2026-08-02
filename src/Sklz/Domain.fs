@@ -5,19 +5,22 @@ open System
 type Target =
     | Claude
     | Codex
+    | Pi
 
 module Target =
-    let all = [ Claude; Codex ]
+    let all = [ Claude; Codex; Pi ]
 
     let name =
         function
         | Claude -> "claude"
         | Codex -> "codex"
+        | Pi -> "pi"
 
     let tryParse (s: string) =
         match s.ToLowerInvariant() with
         | "claude" -> Some Claude
         | "codex" -> Some Codex
+        | "pi" -> Some Pi
         | _ -> None
 
 type SyncStrategy =
@@ -34,4 +37,5 @@ type Skill =
 type SkillInventoryItem =
     { Skill: Skill
       InstalledInClaude: bool
-      InstalledInCodex: bool }
+      InstalledInCodex: bool
+      InstalledInPi: bool }

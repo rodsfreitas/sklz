@@ -11,6 +11,7 @@ type AppConfig =
     { Sources: SkillSource list
       ClaudePath: string
       CodexPath: string
+      PiPath: string
       SyncStrategy: string }
 
 let private home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
@@ -30,6 +31,7 @@ let defaultConfig =
     { Sources = [ { Name = "default"; Path = Path.Combine(home, "ai-skills") } ]
       ClaudePath = Path.Combine(home, ".claude", "skills")
       CodexPath = Path.Combine(home, ".codex", "skills")
+      PiPath = Path.Combine(home, ".pi", "agent", "skills")
       SyncStrategy = "copy" }
 
 let private renderToml (c: AppConfig) =
@@ -44,6 +46,9 @@ let private renderToml (c: AppConfig) =
           ""
           "[targets.codex]"
           $"path = \"{c.CodexPath}\""
+          ""
+          "[targets.pi]"
+          $"path = \"{c.PiPath}\""
           ""
           "[sync]"
           $"strategy = \"{c.SyncStrategy}\""
@@ -154,6 +159,7 @@ let load (path: string) : Result<AppConfig, string> =
                 { Sources = sources
                   ClaudePath = get [ "targets"; "claude"; "path" ] defaultConfig.ClaudePath |> expandHome
                   CodexPath = get [ "targets"; "codex"; "path" ] defaultConfig.CodexPath |> expandHome
+                  PiPath = get [ "targets"; "pi"; "path" ] defaultConfig.PiPath |> expandHome
                   SyncStrategy = get [ "sync"; "strategy" ] defaultConfig.SyncStrategy }
         with ex ->
             Error($"Failed to parse {path}: {ex.Message}")

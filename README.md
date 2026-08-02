@@ -1,7 +1,7 @@
 # sklz
 
 A small terminal app that syncs locally-authored AI skills across CLI tools
-(Claude, Codex). Written in F# on .NET.
+(Claude, Codex, Pi). Written in F# on .NET.
 
 > Status: **iteration 3** — multiple source folders + folder-aware list/sync.
 > See `iterations.md` in the design folder for the roadmap and tracking issue
@@ -52,7 +52,7 @@ dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude
 
 # batch: several skills, several targets, or everything
 dotnet run --project src/Sklz/Sklz.fsproj -- sync pp iterate commit --to claude
-dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude,codex
+dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude,codex,pi
 dotnet run --project src/Sklz/Sklz.fsproj -- sync --all --to claude
 ```
 
@@ -74,6 +74,9 @@ path = "~/.claude/skills"
 
 [targets.codex]
 path = "~/.codex/skills"
+
+[targets.pi]
+path = "~/.pi/agent/skills"
 
 [sync]
 strategy = "copy"
@@ -100,14 +103,15 @@ source = "~/ai-skills"
 - `list` — scans each configured source folder for `{skill}/SKILL.md`, parses
   optional YAML frontmatter (`name`, `description`, `dateAdded`), and renders
   one table per source showing whether each skill is also present under the
-  configured Claude and Codex skill folders. Skill names that appear in more
+  configured Claude, Codex, and Pi skill folders. Skill names that appear in more
   than one source are flagged.
 - `sync` — interactive picker grouped by source folder: `<space>` on a folder
   header toggles the whole folder, `<space>` on a skill toggles just that
   skill, then choose targets.
 - `sync <name>... --to <targets>` — copies the named skills into the named
-  targets, searching every source. `<targets>` is `claude`, `codex`, or a
-  comma-separated list (`claude,codex`). If a name exists in more than one
+  targets, searching every source. `<targets>` is `claude`, `codex`, `pi`, or a
+  comma-separated list (`claude,codex,pi`). Pi defaults to `~/.pi/agent/skills`.
+  If a name exists in more than one
   source the command lists the candidates; disambiguate with
   `sync <source>/<name> --to …`.
 - `sync --all --to <targets>` — copies every skill from every source.

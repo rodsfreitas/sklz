@@ -229,7 +229,7 @@ let syncBatch (rawNames: string list) (useAll: bool) (targets: Target list) : in
                     1
 
 let private statusSuffix (item: SkillInventoryItem) =
-    $"  [grey](claude: {yesNo item.InstalledInClaude}, codex: {yesNo item.InstalledInCodex})[/]"
+    $"  [grey](claude: {yesNo item.InstalledInClaude}, codex: {yesNo item.InstalledInCodex}, pi: {yesNo item.InstalledInPi})[/]"
 
 let private isInteractiveTerminal () =
     AnsiConsole.Profile.Capabilities.Interactive && not Console.IsInputRedirected
@@ -239,7 +239,7 @@ let syncInteractive () : int =
     // a usable message instead.
     if not (isInteractiveTerminal ()) then
         eprintfn "sklz sync requires an interactive terminal."
-        eprintfn "Use the non-interactive form: sklz sync <name>... --to claude,codex"
+        eprintfn "Use the non-interactive form: sklz sync <name>... --to claude,codex,pi"
         eprintfn "Or sync everything: sklz sync --all --to claude"
         1
     else
@@ -299,7 +299,7 @@ let syncInteractive () : int =
                     targetPrompt.Title <- "Sync to which targets?"
                     targetPrompt.PageSize <- 5
                     targetPrompt.InstructionsText <- "[grey]<space> toggle, <enter> confirm[/]"
-                    targetPrompt.AddChoices([| "claude"; "codex" |]) |> ignore
+                    targetPrompt.AddChoices([| "claude"; "codex"; "pi" |]) |> ignore
 
                     let chosenTargets =
                         AnsiConsole.Prompt(targetPrompt)
