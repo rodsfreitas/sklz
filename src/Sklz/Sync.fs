@@ -50,15 +50,31 @@ let private removeEntry (path: string) =
     elif entryExists path then
         File.Delete path
 
-/// Copy [sourceDir] into [targetParent]/[skillName]. If the destination
-/// already exists in any form (real folder, file, or symlink) it is removed
-/// first so the resulting copy is exact and no stale entries linger. Symlinks
-/// are unlinked, never followed, so the original target is safe.
-let copySkill (sourceDir: string) (targetParent: string) (skillName: string) : SyncOutcome =
+let private prepareTarget (targetParent: string) (skillName: string) =
     let target = Path.Combine(targetParent, skillName)
     let outcome = if entryExists target then Overwritten else Created
 
     removeEntry target
     Directory.CreateDirectory targetParent |> ignore
+    target, outcome
+
+/// Copy [sourceDir] into [targetParent]/[skillName]. If the destination
+/// already exists in any form (real folder, file, or symlink) it is removed
+/// first so the resulting copy is exact and no stale entries linger.
+let copySkill (sourceDir: string) (targetParent: string) (skillName: string) : SyncOutcome =
+    let target, outcome = prepareTarget targetParent skillName
     copyDirRecursive sourceDir target
     outcome
+
+/// Link [targetParent]/[skillName] to [sourceDir]. Existing entries are
+/// removed without following them, so replacing a link never touches its
+/// target.
+let symlinkSkill (sourceDir: string) (targetParent: string) (skillName: string) : SyncOutcome =
+    let target, outcome = prepareTarget targetParent skillName
+    Directory.CreateSymbolicLink(target, Path.GetFullPath sourceDir) |> ignore
+    outcome
+
+let syncSkill (strategy: SyncStrategy) (sourceDir: string) (targetParent: string) (skillName: string) =
+    match strategy with
+    | Copy -> copySkill sourceDir targetParent skillName
+    | Symlink -> symlinkSkill sourceDir targetParent skillName

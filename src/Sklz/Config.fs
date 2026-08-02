@@ -2,6 +2,7 @@ module Sklz.Config
 
 open System
 open System.IO
+open Sklz.Domain
 
 type SkillSource =
     { Name: string
@@ -12,7 +13,7 @@ type AppConfig =
       ClaudePath: string
       CodexPath: string
       PiPath: string
-      SyncStrategy: string }
+      SyncStrategy: SyncStrategy }
 
 let private home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
 
@@ -32,7 +33,7 @@ let defaultConfig =
       ClaudePath = Path.Combine(home, ".claude", "skills")
       CodexPath = Path.Combine(home, ".codex", "skills")
       PiPath = Path.Combine(home, ".pi", "agent", "skills")
-      SyncStrategy = "copy" }
+      SyncStrategy = Copy }
 
 let private renderToml (c: AppConfig) =
     String.concat
@@ -51,7 +52,7 @@ let private renderToml (c: AppConfig) =
           $"path = \"{c.PiPath}\""
           ""
           "[sync]"
-          $"strategy = \"{c.SyncStrategy}\""
+          $"strategy = \"{SyncStrategy.name c.SyncStrategy}\""
           "" ]
 
 /// Returns true if a new file was created, false if it already existed.
@@ -155,12 +156,18 @@ let load (path: string) : Result<AppConfig, string> =
                 | [] -> defaultConfig.Sources
                 | ss -> ss
 
-            Ok
-                { Sources = sources
-                  ClaudePath = get [ "targets"; "claude"; "path" ] defaultConfig.ClaudePath |> expandHome
-                  CodexPath = get [ "targets"; "codex"; "path" ] defaultConfig.CodexPath |> expandHome
-                  PiPath = get [ "targets"; "pi"; "path" ] defaultConfig.PiPath |> expandHome
-                  SyncStrategy = get [ "sync"; "strategy" ] defaultConfig.SyncStrategy }
+            let strategyValue =
+                get [ "sync"; "strategy" ] (SyncStrategy.name defaultConfig.SyncStrategy)
+
+            match SyncStrategy.tryParse strategyValue with
+            | None -> Error($"Unknown sync strategy '{strategyValue}'. Expected one of: copy, symlink.")
+            | Some strategy ->
+                Ok
+                    { Sources = sources
+                      ClaudePath = get [ "targets"; "claude"; "path" ] defaultConfig.ClaudePath |> expandHome
+                      CodexPath = get [ "targets"; "codex"; "path" ] defaultConfig.CodexPath |> expandHome
+                      PiPath = get [ "targets"; "pi"; "path" ] defaultConfig.PiPath |> expandHome
+                      SyncStrategy = strategy }
         with ex ->
             Error($"Failed to parse {path}: {ex.Message}")
 

@@ -2,4 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Sklz/Sklz.fsproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Sklz.Tests/Sklz.Tests.fsproj" />
+  </Folder>
 </Solution>
