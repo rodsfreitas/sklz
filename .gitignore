@@ -8,6 +8,12 @@
 
 # User-specific files
 *.rsuser
+.claude/settings.local.json
+
+# Local release binaries
+/sklz
+/sklz-osx-*
+/sklz-linux-*
 *.suo
 *.user
 *.userosscache
