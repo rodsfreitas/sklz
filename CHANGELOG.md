@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/rodsfreitas/sklz/compare/v0.5.0...v0.5.1) (2026-08-02)
+
+
+### Bug Fixes
+
+* **list:** render tables within terminal width ([#43](https://github.com/rodsfreitas/sklz/issues/43)) ([13b3daf](https://github.com/rodsfreitas/sklz/commit/13b3daf073c86e995863e60a299dc0aa04ad640a))
+
 ## [0.5.0](https://github.com/rodsfreitas/sklz/compare/v0.4.0...v0.5.0) (2026-08-02)
 
 
