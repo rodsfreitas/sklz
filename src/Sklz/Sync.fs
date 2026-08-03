@@ -85,3 +85,11 @@ let syncSkill (strategy: SyncStrategy) (sourceDir: string) (targetParent: string
     match strategy with
     | Copy -> copySkill sourceDir targetParent skillName
     | Symlink -> symlinkSkill sourceDir targetParent skillName
+
+/// The outcome a sync would produce for this destination, computed without
+/// touching the filesystem. Backs `sync --dry-run` for either sync strategy.
+let previewSkill (targetParent: string) (skillName: string) : SyncOutcome =
+    if entryExists (Path.Combine(targetParent, skillName)) then
+        Overwritten
+    else
+        Created

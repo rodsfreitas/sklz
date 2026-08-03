@@ -126,6 +126,29 @@ exits non-zero if any copy failed.
 
 Drift detection, doctor, symlink strategy, etc. come in later iterations.
 
+## Preview and filter
+
+**Two questions the CLI can now answer without side effects: "what would this
+sync change?" and "which skills match X?"**
+
+- **Preview any sync** — `--dry-run` works on every sync form (one name,
+  several, `--to claude,codex`, `--all`). It prints the same lines a real run
+  would, marked `(would create)` or `(would overwrite)`, writes nothing, and
+  exits 0.
+- **Filter the list** — `list <pattern>` matches skill name and description
+  case-insensitively, `list --source <name>` restricts to one configured
+  source, and `list --not-installed claude` shows only what that target is
+  missing.
+
+```bash
+sklz sync --all --to claude --dry-run   # what would a full sync touch?
+sklz list --not-installed codex         # what is codex missing?
+sklz list pyramid --source obsidian     # narrow by both at once
+```
+
+Filters are conjunctive, narrow `list --json` as well as the table, and drop a
+source whose rows all filtered out rather than printing it empty.
+
 ## Layout
 
 ```
