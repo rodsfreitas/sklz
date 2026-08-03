@@ -19,6 +19,7 @@
     <Compile Include="Sync.fs" />
     <Compile Include="Table.fs" />
     <Compile Include="ListModel.fs" />
+    <Compile Include="SyncPicker.fs" />
     <Compile Include="Commands.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
