@@ -49,7 +49,7 @@ let private examples =
     [ "Examples:"
       "  sklz sync pp --to claude,codex,pi        one skill into all targets"
       "  sklz sync pp iterate commit --to claude  several skills at once"
-      "  sklz sync obsidian/pp --to claude        a name that exists in two sources"
+      "  sklz sync notes/pp --to claude          a name that exists in two sources"
       "  sklz sync --all --to claude              every skill, every source" ]
 
 let private scriptingNotes =

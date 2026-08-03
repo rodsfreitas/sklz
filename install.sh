@@ -1,29 +1,19 @@
 #!/bin/sh
-# Installs the sklz binary from GitHub releases via the gh CLI.
-#
-# The sklz repo is currently private, so downloads require an authenticated
-# `gh`. Once the repo goes public this script can grow a plain-curl fallback
-# for anonymous installs; until then, `gh auth login` is a hard requirement.
+# Installs the sklz binary from GitHub releases.
 #
 # Usage:
-#   gh api repos/rodsfreitas/sklz/contents/install.sh --jq '.content' | base64 -d | sh
+#   curl -fsSL https://raw.githubusercontent.com/rodsfreitas/sklz/main/install.sh | sh
 #
 # Pin a version:
-#   SKLZ_VERSION=v0.2.0 sh install.sh
+#   SKLZ_VERSION=v0.5.0 sh install.sh
 
 set -eu
 
 REPO="rodsfreitas/sklz"
 BIN_NAME="sklz"
 
-if ! command -v gh >/dev/null 2>&1; then
-  echo "error: gh (GitHub CLI) is required to install $BIN_NAME from this private repo." >&2
-  echo "Install it from https://cli.github.com, run 'gh auth login', then re-run this script." >&2
-  exit 1
-fi
-
-if ! gh auth status >/dev/null 2>&1; then
-  echo "error: gh is not authenticated. Run 'gh auth login' first." >&2
+if ! command -v curl >/dev/null 2>&1; then
+  echo "error: curl is required to install $BIN_NAME." >&2
   exit 1
 fi
 
@@ -54,27 +44,29 @@ esac
 asset="sklz-${rid}"
 version="${SKLZ_VERSION:-}"
 
+if [ -n "$version" ]; then
+  download_url="https://github.com/${REPO}/releases/download/${version}/${asset}"
+else
+  download_url="https://github.com/${REPO}/releases/latest/download/${asset}"
+fi
+
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
+tmp_binary="$tmp_dir/$asset"
 echo "Downloading $asset${version:+ ($version)}..."
-if [ -n "$version" ]; then
-  gh release download "$version" --repo "$REPO" --pattern "$asset" --dir "$tmp_dir" --clobber
-else
-  gh release download --repo "$REPO" --pattern "$asset" --dir "$tmp_dir" --clobber
-fi
-
-chmod +x "$tmp_dir/$asset"
+curl -fL --retry 3 --output "$tmp_binary" "$download_url"
+chmod +x "$tmp_binary"
 
 install_dir="$HOME/.local/bin"
 mkdir -p "$install_dir"
 
 if [ -w "$install_dir" ]; then
-  mv "$tmp_dir/$asset" "$install_dir/$BIN_NAME"
+  mv "$tmp_binary" "$install_dir/$BIN_NAME"
 else
   install_dir="/usr/local/bin"
   echo "~/.local/bin is not writable, trying $install_dir (may prompt for sudo)..."
-  sudo mv "$tmp_dir/$asset" "$install_dir/$BIN_NAME"
+  sudo mv "$tmp_binary" "$install_dir/$BIN_NAME"
 fi
 
 echo "Installed $BIN_NAME to $install_dir/$BIN_NAME"

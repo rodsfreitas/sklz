@@ -3,29 +3,33 @@
 A small terminal app that syncs locally-authored AI skills across CLI tools
 (Claude, Codex, Pi). Written in F# on .NET.
 
-> Status: **iteration 3** — multiple source folders + folder-aware list/sync.
-> See `iterations.md` in the design folder for the roadmap and tracking issue
-> [#1](https://github.com/rodsfreitas/sklz/issues/1).
+sklz is an early-stage CLI for managing local AI skills across Claude, Codex,
+and Pi. It supports multiple source folders, interactive and non-interactive
+sync, filtering, dry runs, and JSON output.
 
 ## Install
 
-The repo is currently **private**, so releases are only reachable through an
-authenticated `gh`. Once it goes public this collapses to a plain
-`curl -fsSL ... | sh` one-liner; until then:
+Install the latest release on macOS or Linux with:
 
 ```bash
-gh api repos/rodsfreitas/sklz/contents/install.sh --jq '.content' | base64 -d | sh
+curl -fsSL https://raw.githubusercontent.com/rodsfreitas/sklz/main/install.sh | sh
 ```
 
-This detects your OS/arch, downloads the matching self-contained binary from
-the latest GitHub release via `gh release download`, and installs it to
-`~/.local/bin` (falling back to `/usr/local/bin`). Pin a specific version with
-`SKLZ_VERSION=v0.2.0`. Requires `gh auth login` once beforehand.
+This detects your OS and architecture, downloads the matching self-contained
+binary from the latest GitHub release, and installs it to `~/.local/bin` (falling
+back to `/usr/local/bin`). Pin a specific version with
+`SKLZ_VERSION=v0.5.0`.
 
-Every push to `main` bumps the version and tags a release automatically based
-on Conventional Commits (`feat` → minor, `fix` → patch, `BREAKING CHANGE` →
-major); a GitHub Actions workflow then builds and attaches binaries for
-macOS (arm64/x64), Linux (x64/arm64), and Windows (x64).
+Every push to `main` can produce a release automatically based on Conventional
+Commits (`feat` → minor, `fix` → patch, `BREAKING CHANGE` → major); GitHub
+Actions builds and attaches binaries for macOS (arm64/x64), Linux (x64/arm64),
+and Windows (x64).
+
+The project supports syncing skills for Claude, Codex, and Pi.
+
+## License
+
+This project is licensed under the MIT License. See `LICENSE` for details.
 
 ## Build from source
 
@@ -64,7 +68,7 @@ named `[sources.<name>]` sections:
 
 ```toml
 [sources.personal]
-path = "~/Documents/obsidian/main/work/ai-stuff/skills"
+path = "~/notes/skills"
 
 [sources.work]
 path = "~/Developer/work-skills"
