@@ -3,6 +3,31 @@
 A small terminal app that syncs locally-authored AI skills across CLI tools
 (Claude, Codex, Pi). Written in F# on .NET.
 
+## Why F#?
+
+F# makes sklz concise, reliable, and practical to maintain while retaining the
+mature .NET ecosystem.
+
+1. **Strong domain modelling** — F# records, discriminated unions, pattern
+   matching, and type inference let the code describe the application’s concepts
+   directly. This makes invalid states harder to represent and shifts many
+   integration mistakes from runtime into compiler errors, so a change that
+   builds and passes tests has stronger correctness guarantees.
+
+2. **Efficient for AI context** — An exploratory
+   [Rosetta Code comparison](https://martinalderson.com/posts/which-programming-languages-are-most-token-efficient/)
+   found F# and Haskell among the more token-efficient typed languages, close to
+   the best dynamic languages tested. F# gains much of this from type inference:
+   it avoids repetitive declarations while preserving compiler and language-server
+   feedback, keeping code, diffs, and AI-agent context more compact.
+
+3. **Pragmatic platform choice** — F# runs on .NET, providing established
+   cross-platform build, test, packaging, and deployment tooling alongside
+   libraries such as [Spectre.Console](https://spectreconsole.net/) for the
+   terminal interface. Go and Rust were considered, but F# gives this project a
+   more direct implementation and maintenance path without giving up performance
+   or ecosystem support.
+
 sklz is an early-stage CLI for managing local AI skills across Claude, Codex,
 and Pi. It supports multiple source folders, interactive and non-interactive
 sync, filtering, dry runs, and JSON output.
