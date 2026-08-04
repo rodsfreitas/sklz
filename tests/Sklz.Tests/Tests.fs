@@ -113,6 +113,13 @@ let ``sync strategies parse case-insensitively`` (value: string) =
     Assert.Equal(Some expected, SyncStrategy.tryParse value)
 
 [<Fact>]
+let ``default config path uses the sklz directory`` () =
+    let home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+    let expected = Path.Combine(home, ".sklz", "config.toml")
+
+    Assert.Equal(expected, defaultConfigPath)
+
+[<Fact>]
 let ``unknown sync strategy is rejected`` () =
     withTempDir (fun root ->
         let configPath = Path.Combine(root, "config.toml")

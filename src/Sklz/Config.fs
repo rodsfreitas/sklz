@@ -17,7 +17,7 @@ type AppConfig =
 
 let private home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
 
-let defaultConfigDir = Path.Combine(home, ".skill-sync")
+let defaultConfigDir = Path.Combine(home, ".sklz")
 let defaultConfigPath = Path.Combine(defaultConfigDir, "config.toml")
 
 /// The active config file: SKLZ_CONFIG overrides the default location, mainly
@@ -26,7 +26,7 @@ let configPath () =
     match Environment.GetEnvironmentVariable "SKLZ_CONFIG" with
     | null
     | "" -> defaultConfigPath
-    | p -> p
+    | path -> path
 
 let defaultConfig =
     { Sources = [ { Name = "default"; Path = Path.Combine(home, "ai-skills") } ]
