@@ -68,7 +68,7 @@ straight from a checkout without waiting on a release.
 ```bash
 dotnet build src/Sklz/Sklz.fsproj
 
-# create ~/.skill-sync/config.toml with sensible defaults
+# create ~/.sklz/config.toml with sensible defaults
 dotnet run --project src/Sklz/Sklz.fsproj -- init
 
 # list source skills + per-target install state
@@ -91,7 +91,7 @@ dotnet run --project src/Sklz/Sklz.fsproj -- sync --all --to claude
 
 ## Configuration
 
-`~/.skill-sync/config.toml` (override the location with the `SKLZ_CONFIG`
+`~/.sklz/config.toml` (override the location with the `SKLZ_CONFIG`
 environment variable). Skills can live in more than one folder, declared as
 named `[sources.<name>]` sections:
 
@@ -130,7 +130,7 @@ source = "~/ai-skills"
 
 ## What it does
 
-- `init` — writes `~/.skill-sync/config.toml` with default paths if it doesn't
+- `init` — writes `~/.sklz/config.toml` with default paths if it doesn't
   already exist.
 - `source add <name> <path>` — adds an existing folder as a named source while
   preserving the rest of the config file.
@@ -165,7 +165,7 @@ Drift detection, doctor, symlink strategy, etc. come in later iterations.
 src/Sklz/
   Domain.fs        types (Skill, Target, …)
   Frontmatter.fs   tiny YAML frontmatter reader
-  Config.fs        load/write ~/.skill-sync/config.toml (multi-source aware)
+  Config.fs        load/write ~/.sklz/config.toml (multi-source aware)
   Scanner.fs       discover {skill}/SKILL.md under a source folder
   Inventory.fs     join source skills with per-target install state, per source
   Sync.fs          copy a skill folder into a target

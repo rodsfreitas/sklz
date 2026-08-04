@@ -25,7 +25,7 @@ let private banner =
       "Usage:" ]
 
 let private initUsage =
-    [ "  sklz init                          Create ~/.skill-sync/config.toml with defaults" ]
+    [ "  sklz init                          Create ~/.sklz/config.toml with defaults" ]
 
 let private listUsage =
     [ "  sklz list                          List source skills and their install status"
