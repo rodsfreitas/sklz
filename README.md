@@ -31,6 +31,10 @@ The project supports syncing skills for Claude, Codex, and Pi.
 
 This project is licensed under the MIT License. See `LICENSE` for details.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, testing, commit, and pull-request guidance.
+
 ## Build from source
 
 Requires .NET 10 SDK. This is also the path for contributors, or for running
