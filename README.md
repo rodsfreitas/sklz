@@ -1,7 +1,7 @@
 # sklz
 
-A small terminal app that syncs locally-authored AI skills across CLI tools
-(Claude, Codex, Pi). Written in F# on .NET.
+sklz lets you cherry-pick skills from multiple folders into each agent's folder.
+List and sync them by copy or symlink—interactively or through agent-friendly commands.
 
 ## Why F#?
 
@@ -28,10 +28,6 @@ mature .NET ecosystem.
    more direct implementation and maintenance path without giving up performance
    or ecosystem support.
 
-sklz is an early-stage CLI for managing local AI skills across Claude, Codex,
-and Pi. It supports multiple source folders, interactive and non-interactive
-sync, filtering, dry runs, and JSON output.
-
 ## Install
 
 Install the latest release on macOS or Linux with:
@@ -51,6 +47,25 @@ Actions builds and attaches binaries for macOS (arm64/x64), Linux (x64/arm64),
 and Windows (x64).
 
 The project supports syncing skills for Claude, Codex, and Pi.
+
+## Quickstart
+
+```bash
+# Create the default sklz configuration.
+sklz init
+
+# Add another existing folder that contains skills (optional).
+sklz source add personal ~/Developer/personal-skills
+
+# See skills discovered across configured source folders.
+sklz list
+
+# Interactively choose skills and agent targets to sync.
+sklz sync
+
+# Or sync every skill to Claude without prompts (useful for agents).
+sklz sync --all --to claude
+```
 
 ## License
 
