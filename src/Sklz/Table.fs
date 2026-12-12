@@ -42,13 +42,13 @@ let renderSource (console: IAnsiConsole) (name: string) (path: string) : unit =
 /// stay on one line at narrow widths.
 let render (console: IAnsiConsole) (rows: string list list) : unit =
     let width = max 60 console.Profile.Width
-    let dateWidth, claudeWidth, codexWidth, piWidth = 10, 6, 5, 3
-    let statusWidth = dateWidth + claudeWidth + codexWidth + piWidth
-    // Six columns add twelve padding cells and the rounded border adds seven.
-    let remaining = width - 19 - statusWidth
+    let dateWidth, claudeWidth, codexWidth, piWidth, agyWidth = 10, 6, 5, 3, 3
+    let statusWidth = dateWidth + claudeWidth + codexWidth + piWidth + agyWidth
+    // Seven columns add fourteen padding cells and the rounded border adds eight.
+    let remaining = width - 22 - statusWidth
     let skillWidth = min 24 (max 5 (remaining / 3))
     let descriptionWidth = remaining - skillWidth
-    let cellWidths = [ skillWidth; descriptionWidth; dateWidth; claudeWidth; codexWidth; piWidth ]
+    let cellWidths = [ skillWidth; descriptionWidth; dateWidth; claudeWidth; codexWidth; piWidth; agyWidth ]
 
     let table = Table()
     table.Border <- TableBorder.Rounded
@@ -61,7 +61,8 @@ let render (console: IAnsiConsole) (rows: string list list) : unit =
 
     [ "[bold]Claude[/]", claudeWidth
       "[bold]Codex[/]", codexWidth
-      "[bold]Pi[/]", piWidth ]
+      "[bold]Pi[/]", piWidth
+      "[bold]Agy[/]", agyWidth ]
     |> List.iter (fun (header, columnWidth) -> table.AddColumn(TableColumn(header).Width(columnWidth).Centered()) |> ignore)
 
     let unicode = console.Profile.Capabilities.Unicode

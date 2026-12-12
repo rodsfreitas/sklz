@@ -355,14 +355,15 @@ type private TargetPickerOutcome =
     | BackToSkills
     | TargetsCancelled
 
+let private targetNames = Target.all |> List.map Target.name
+
 let private syncTargetView cursor selected : IRenderable =
-    let targets = [ "claude"; "codex"; "pi" ]
     let pointer = pickerGlyph "❯" ">"
     let navigation = pickerGlyph "↑↓" "up/dn"
     let dot = pickerGlyph "·" "-"
 
     let rows =
-        [ for index, target in targets |> List.indexed do
+        [ for index, target in targetNames |> List.indexed do
               let checkbox = if Set.contains target selected then "[fuchsia][[x]][/]" else "[grey][[ ]][/]"
               let prefix = if index = cursor then $"[cyan]{pointer}[/]" else " "
               yield Markup($"{prefix} {checkbox} {target}") :> IRenderable ]
@@ -377,7 +378,6 @@ let private syncTargetView cursor selected : IRenderable =
     Rows(Array.ofList frame)
 
 let private pickSyncTargets () =
-    let targets = [ "claude"; "codex"; "pi" ]
     let originalTreatControlCAsInput = Console.TreatControlCAsInput
     let mutable cursor = 0
     let mutable selected = Set.empty
@@ -401,12 +401,12 @@ let private pickSyncTargets () =
                     result <- Some TargetsCancelled
                     running <- false
                 | ConsoleKey.Enter ->
-                    result <- Some(TargetsConfirmed(targets |> List.filter (fun target -> Set.contains target selected)))
+                    result <- Some(TargetsConfirmed(targetNames |> List.filter (fun target -> Set.contains target selected)))
                     running <- false
                 | ConsoleKey.UpArrow -> cursor <- max 0 (cursor - 1)
-                | ConsoleKey.DownArrow -> cursor <- min (List.length targets - 1) (cursor + 1)
+                | ConsoleKey.DownArrow -> cursor <- min (List.length targetNames - 1) (cursor + 1)
                 | ConsoleKey.Spacebar ->
-                    let target = targets.[cursor]
+                    let target = targetNames.[cursor]
                     selected <- if Set.contains target selected then Set.remove target selected else Set.add target selected
                 | _ -> ()
 
@@ -423,8 +423,9 @@ let syncInteractive () : int =
     // Spectre throws if a selection prompt is shown without a TTY, so fail with
     // a usable message instead.
     if not (isInteractiveTerminal ()) then
+        let allTargets = String.concat "," targetNames
         eprintfn "sklz sync requires an interactive terminal."
-        eprintfn "Use the non-interactive form: sklz sync <name>... --to claude,codex,pi"
+        eprintfn $"Use the non-interactive form: sklz sync <name>... --to {allTargets}"
         eprintfn "Or sync everything: sklz sync --all --to claude"
         1
     else

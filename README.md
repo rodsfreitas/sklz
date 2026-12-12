@@ -46,7 +46,7 @@ Commits (`feat` → minor, `fix` → patch, `BREAKING CHANGE` → major); GitHub
 Actions builds and attaches binaries for macOS (arm64/x64), Linux (x64/arm64),
 and Windows (x64).
 
-The project supports syncing skills for Claude, Codex, and Pi.
+The project supports syncing skills for Claude, Codex, Pi, and Agy.
 
 ## Quickstart
 
@@ -100,7 +100,7 @@ dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude
 
 # batch: several skills, several targets, or everything
 dotnet run --project src/Sklz/Sklz.fsproj -- sync pp iterate commit --to claude
-dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude,codex,pi
+dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude,codex,pi,agy
 dotnet run --project src/Sklz/Sklz.fsproj -- sync --all --to claude
 ```
 
@@ -125,6 +125,9 @@ path = "~/.codex/skills"
 
 [targets.pi]
 path = "~/.pi/agent/skills"
+
+[targets.agy]
+path = "~/.gemini/config/skills"
 
 [sync]
 # "copy" (default) or "symlink"
@@ -152,14 +155,15 @@ source = "~/ai-skills"
 - `list` — scans each configured source folder for `{skill}/SKILL.md`, parses
   optional YAML frontmatter (`name`, `description`, `dateAdded`), and renders
   one table per source showing whether each skill is also present under the
-  configured Claude, Codex, and Pi skill folders. Skill names that appear in more
+  configured Claude, Codex, Pi, and Agy skill folders. Skill names that appear in more
   than one source are flagged.
 - `sync` — interactive picker grouped by source folder: `<space>` on a folder
   header toggles the whole folder, `<space>` on a skill toggles just that
   skill, then choose targets.
 - `sync <name>... --to <targets>` — installs the named skills into the named
-  targets, searching every source. `<targets>` is `claude`, `codex`, `pi`, or a
-  comma-separated list (`claude,codex,pi`). Pi defaults to `~/.pi/agent/skills`.
+  targets, searching every source. `<targets>` is `claude`, `codex`, `pi`, `agy`,
+  or a comma-separated list (`claude,codex,pi,agy`). Pi defaults to
+  `~/.pi/agent/skills` and Agy defaults to `~/.gemini/config/skills`.
   If a name exists in more than one
   source the command lists the candidates; disambiguate with
   `sync <source>/<name> --to …`. The `[sync] strategy` controls whether skills

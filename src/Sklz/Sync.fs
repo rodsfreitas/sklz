@@ -14,6 +14,7 @@ let targetRoot (cfg: AppConfig) =
     | Claude -> cfg.ClaudePath
     | Codex -> cfg.CodexPath
     | Pi -> cfg.PiPath
+    | Agy -> cfg.AgyPath
 
 let rec private copyDirRecursive (src: string) (dst: string) =
     Directory.CreateDirectory dst |> ignore
