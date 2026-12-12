@@ -49,7 +49,8 @@ let ``list table fits narrow consoles and ellipsizes descriptions`` () =
             "2026-08-02"
             "yes"
             "no"
-            "yes" ] ]
+            "yes"
+            "no" ] ]
 
     let lines = output.ToString() |> withoutAnsi |> fun text -> text.TrimEnd().Split(Environment.NewLine)
     Assert.All(lines, fun line -> Assert.True(line.Length <= 60, $"Line exceeds the console width: {line}"))
@@ -93,7 +94,7 @@ let ``list table uses accessible status glyphs with an ASCII fallback`` () =
         console.Profile.Width <- 80
         console.Profile.Capabilities.Unicode <- unicode
 
-        render console [ [ "skill"; "description"; "2026-08-02"; "yes"; "no"; "yes" ] ]
+        render console [ [ "skill"; "description"; "2026-08-02"; "yes"; "no"; "yes"; "no" ] ]
         output.ToString()
 
     let unicodeOutput = renderStatuses true
@@ -211,3 +212,87 @@ let ``sync replaces valid and broken symlinks without touching their targets`` (
 
         Assert.Equal(Overwritten, syncSkill Symlink source targetRoot "skill")
         Assert.True(isInstalled targetRoot "skill"))
+
+[<Theory>]
+[<InlineData("agy")>]
+[<InlineData("AGY")>]
+[<InlineData("Agy")>]
+let ``agy target parses case-insensitively`` (value: string) =
+    Assert.Equal(Some Agy, Target.tryParse value)
+    Assert.Equal("agy", Target.name Agy)
+    Assert.True(List.contains Agy Target.all)
+
+[<Fact>]
+let ``default config uses expected agy skills path`` () =
+    let home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+    let expected = Path.Combine(home, ".gemini", "config", "skills")
+
+    Assert.Equal(expected, defaultConfig.AgyPath)
+
+[<Fact>]
+let ``config loads custom agy target path and defaults when omitted`` () =
+    withTempDir (fun root ->
+        let customPath = Path.Combine(root, "agy-skills")
+        let withAgy = Path.Combine(root, "with-agy.toml")
+        File.WriteAllText(withAgy, $"[targets.agy]\npath = \"{customPath}\"\n")
+
+        match load withAgy with
+        | Ok config ->
+            Assert.Equal(customPath, config.AgyPath)
+            Assert.Equal(customPath, targetRoot config Agy)
+        | Error message -> failwith message
+
+        let withoutAgy = Path.Combine(root, "without-agy.toml")
+        File.WriteAllText(withoutAgy, "[targets.claude]\npath = \"/tmp/skills\"\n")
+
+        match load withoutAgy with
+        | Ok config -> Assert.Equal(defaultConfig.AgyPath, config.AgyPath)
+        | Error message -> failwith message)
+
+[<Fact>]
+let ``inventory and list model report agy install status`` () =
+    withTempDir (fun root ->
+        let sourceRoot = Path.Combine(root, "source")
+        let claudeRoot = Path.Combine(root, "claude")
+        let codexRoot = Path.Combine(root, "codex")
+        let piRoot = Path.Combine(root, "pi")
+        let agyRoot = Path.Combine(root, "agy")
+        let skillSource = writeSkill sourceRoot "pp" "---\nname: pp\ndescription: Pyramid Principle\n---\n"
+
+        syncSkill Copy skillSource agyRoot "pp" |> ignore
+
+        let cfg: AppConfig =
+            { Sources = [ { Name = "notes"; Path = sourceRoot } ]
+              ClaudePath = claudeRoot
+              CodexPath = codexRoot
+              PiPath = piRoot
+              AgyPath = agyRoot
+              SyncStrategy = Copy }
+
+        let inventories = Sklz.Inventory.build cfg
+        let rows = Sklz.ListModel.ofInventories inventories
+        let row = Assert.Single(rows)
+
+        Assert.False(row.InstalledInClaude)
+        Assert.False(row.InstalledInCodex)
+        Assert.False(row.InstalledInPi)
+        Assert.True(row.InstalledInAgy)
+        Assert.Equal<string list>([ "pp"; "Pyramid Principle"; "—"; "no"; "no"; "no"; "yes" ], Sklz.ListModel.tableCells row)
+
+        let json = Sklz.ListModel.toJson rows
+        Assert.Contains("\"agy\": true", json))
+
+[<Fact>]
+let ``writeDefaultConfig includes agy target`` () =
+    withTempDir (fun root ->
+        let path = Path.Combine(root, "config.toml")
+        let previous = Environment.GetEnvironmentVariable "SKLZ_CONFIG"
+
+        try
+            Environment.SetEnvironmentVariable("SKLZ_CONFIG", path)
+            Assert.True(writeDefaultConfig ())
+            let text = File.ReadAllText path
+            Assert.Contains("[targets.agy]", text)
+            Assert.Contains($"path = \"{defaultConfig.AgyPath}\"", text)
+        finally
+            Environment.SetEnvironmentVariable("SKLZ_CONFIG", previous))

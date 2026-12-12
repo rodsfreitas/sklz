@@ -19,7 +19,8 @@ type ListRow =
       DateAdded: DateOnly option
       InstalledInClaude: bool
       InstalledInCodex: bool
-      InstalledInPi: bool }
+      InstalledInPi: bool
+      InstalledInAgy: bool }
 
 let ofItem (source: string) (item: SkillInventoryItem) : ListRow =
     { Name = item.Skill.Name
@@ -29,7 +30,8 @@ let ofItem (source: string) (item: SkillInventoryItem) : ListRow =
       DateAdded = item.Skill.DateAdded
       InstalledInClaude = item.InstalledInClaude
       InstalledInCodex = item.InstalledInCodex
-      InstalledInPi = item.InstalledInPi }
+      InstalledInPi = item.InstalledInPi
+      InstalledInAgy = item.InstalledInAgy }
 
 /// Rows for a single source, in scan order.
 let ofInventory (inv: SourceInventory) : ListRow list =
@@ -50,7 +52,8 @@ let tableCells (row: ListRow) : string list =
       row.DateAdded |> Option.map (fun d -> d.ToString("yyyy-MM-dd")) |> Option.defaultValue "—"
       yesNo row.InstalledInClaude
       yesNo row.InstalledInCodex
-      yesNo row.InstalledInPi ]
+      yesNo row.InstalledInPi
+      yesNo row.InstalledInAgy ]
 
 // ---- json view --------------------------------------------------------------
 
@@ -78,6 +81,7 @@ let private writeRow (w: Utf8JsonWriter) (row: ListRow) =
     w.WriteBoolean("claude", row.InstalledInClaude)
     w.WriteBoolean("codex", row.InstalledInCodex)
     w.WriteBoolean("pi", row.InstalledInPi)
+    w.WriteBoolean("agy", row.InstalledInAgy)
     w.WriteEndObject()
 
     w.WriteEndObject()

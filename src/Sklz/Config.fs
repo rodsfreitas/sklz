@@ -13,6 +13,7 @@ type AppConfig =
       ClaudePath: string
       CodexPath: string
       PiPath: string
+      AgyPath: string
       SyncStrategy: SyncStrategy }
 
 let private home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
@@ -33,6 +34,7 @@ let defaultConfig =
       ClaudePath = Path.Combine(home, ".claude", "skills")
       CodexPath = Path.Combine(home, ".codex", "skills")
       PiPath = Path.Combine(home, ".pi", "agent", "skills")
+      AgyPath = Path.Combine(home, ".gemini", "config", "skills")
       SyncStrategy = Copy }
 
 let private renderToml (c: AppConfig) =
@@ -50,6 +52,9 @@ let private renderToml (c: AppConfig) =
           ""
           "[targets.pi]"
           $"path = \"{c.PiPath}\""
+          ""
+          "[targets.agy]"
+          $"path = \"{c.AgyPath}\""
           ""
           "[sync]"
           $"strategy = \"{SyncStrategy.name c.SyncStrategy}\""
@@ -167,6 +172,7 @@ let load (path: string) : Result<AppConfig, string> =
                       ClaudePath = get [ "targets"; "claude"; "path" ] defaultConfig.ClaudePath |> expandHome
                       CodexPath = get [ "targets"; "codex"; "path" ] defaultConfig.CodexPath |> expandHome
                       PiPath = get [ "targets"; "pi"; "path" ] defaultConfig.PiPath |> expandHome
+                      AgyPath = get [ "targets"; "agy"; "path" ] defaultConfig.AgyPath |> expandHome
                       SyncStrategy = strategy }
         with ex ->
             Error($"Failed to parse {path}: {ex.Message}")
