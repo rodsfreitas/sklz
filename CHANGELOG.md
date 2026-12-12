@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/rodsfreitas/sklz/compare/v0.6.1...v0.7.0) (2026-12-12)
+
+
+### Features
+
+* **sync:** add Agy as sync target ([#62](https://github.com/rodsfreitas/sklz/issues/62)) ([c6bb567](https://github.com/rodsfreitas/sklz/commit/c6bb567ebaaee57160be96d436421dfab2fd9cd7))
+
 ## [0.6.0](https://github.com/rodsfreitas/sklz/compare/v0.5.1...v0.6.0) (2026-08-03)
 
 
