@@ -181,20 +181,26 @@ source = "~/ai-skills"
 - `unsync <name>... --from <targets>` — removes the named skills from the named
   targets (`claude`, `codex`, `pi`, `agy`, `all`, or a comma-separated list).
   Disambiguate shared names with `<source>/<name>`.
-- `unsync --source <name>... --from <targets>` — removes every skill from the
-  named source(s) (repeatable or comma-separated).
+- `unsync --source <sources> --from <targets>` — removes every skill from the
+  named source(s), passed comma-separated (`--source work,personal`) or
+  repeated (`--source work --source personal`).
 - `unsync --all --from <targets>` — removes every skill from every configured
   source. Add `--dry-run` to preview removals and skips without touching disk.
 
 Ownership and safety for `unsync`:
-- Symlinks (working or broken) are unlinked only when their target matches a
-  selected source path; symlinks pointing elsewhere are skipped and reported.
+- Configured source directories are never deleted (including when a target
+  folder is also configured as a source, such as `sklz source add pi ~/.pi/agent/skills`).
+- Symlinks (working or dangling/broken) are unlinked only when their physical
+  destination matches a selected source path; symlinks pointing elsewhere are
+  skipped and reported. Stale dangling links whose deleted target lived under a
+  configured source are discovered and cleaned up too.
 - Real directories containing `SKILL.md` are removed when no unselected
   configured source owns the same skill name; otherwise they are skipped as
   ambiguous copies (unless `--all` selects every owning source).
 - Directories without `SKILL.md` and regular files are never removed.
-- If two targets are configured with the same directory path, the second target
-  reports the already-removed entry as not installed.
+- If two targets share the same physical directory, the second target reports
+  the already-removed (or already-scheduled in `--dry-run`) entry as not
+  installed.
 
 The whole batch is validated before anything is modified: an ambiguous name, an
 unknown skill or source, an unsafe skill name, or an invalid target aborts with

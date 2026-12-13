@@ -42,12 +42,13 @@ let private syncUsage =
       "  sklz sync --all --to <targets>     Copy every skill from every source" ]
 
 let private unsyncUsage =
-    [ "  sklz unsync <name>... --from <targets>          Remove the named skills from the named targets"
-      "                                                  <targets> is claude, codex, pi, agy, all, or a comma-separated list"
-      "                                                  (qualify as <source>/<name> if the name is ambiguous)"
-      "  sklz unsync --source <name>... --from <targets> Remove every skill from the named source(s)"
-      "  sklz unsync --all --from <targets>              Remove every skill from every source"
-      "  sklz unsync ... --dry-run                       Preview removals and skips without modifying files" ]
+    [ "  sklz unsync <name>... --from <targets>           Remove the named skills from the named targets"
+      "                                                   <targets> is claude, codex, pi, agy, all, or a comma-separated list"
+      "                                                   (qualify as <source>/<name> if the name is ambiguous)"
+      "  sklz unsync --source <sources> --from <targets>  Remove every skill from the named source(s)"
+      "                                                   pass comma-separated (--source work,personal) or repeat (--source work --source personal)"
+      "  sklz unsync --all --from <targets>               Remove every skill from every source"
+      "  sklz unsync ... --dry-run                        Preview removals and skips without modifying files" ]
 
 let private commonUsage =
     [ "  sklz --version, -v                 Show the installed version"
@@ -163,30 +164,41 @@ let private noSyncArgs = { Names = []; All = false; Targets = [] }
 
 let private expectedTargets = "'claude', 'codex', 'pi', 'agy', or 'all'"
 
-let private splitValues (rawValues: string list) =
-    rawValues
-    |> List.collect (fun s -> s.Split(',') |> Array.toList)
-    |> List.map (fun s -> s.Trim())
-    |> List.filter (fun s -> s <> "")
+let private splitStrictValues (flagName: string) (expected: string) (rawValues: string list) : Result<string list, string> =
+    let rec go (acc: string list) (remaining: string list) =
+        match remaining with
+        | [] -> Ok(List.rev acc)
+        | raw :: rest ->
+            let parts = raw.Split(',') |> Array.map (fun s -> s.Trim()) |> Array.toList
 
-let private parseTargets (rawValues: string list) : Result<Target list, string list> =
-    let parseToken (token: string) =
-        if token.Equals("all", StringComparison.OrdinalIgnoreCase) then
-            Ok Target.all
-        else
-            match Target.tryParse token with
-            | Some target -> Ok [ target ]
-            | None -> Error token
+            if String.IsNullOrWhiteSpace raw || parts |> List.exists String.IsNullOrEmpty then
+                Error $"Empty value in {flagName} (expected {expected})."
+            else
+                go (List.rev parts @ acc) rest
 
-    let parsed = rawValues |> splitValues |> List.map parseToken
+    go [] rawValues
 
-    match parsed |> List.choose (function Error bad -> Some bad | Ok _ -> None) with
-    | _ :: _ as badTargets -> Error badTargets
-    | [] ->
-        parsed
-        |> List.collect (function Ok ts -> ts | Error _ -> [])
-        |> List.distinct
-        |> Ok
+let private parseTargets (flagName: string) (rawValues: string list) : Result<Target list, string list> =
+    match splitStrictValues flagName expectedTargets rawValues with
+    | Error msg -> Error [ msg ]
+    | Ok tokens ->
+        let parseToken (token: string) =
+            if token.Equals("all", StringComparison.OrdinalIgnoreCase) then
+                Ok Target.all
+            else
+                match Target.tryParse token with
+                | Some target -> Ok [ target ]
+                | None -> Error $"Unknown target: {token} (expected {expectedTargets})"
+
+        let parsed = tokens |> List.map parseToken
+
+        match parsed |> List.choose (function Error msg -> Some msg | Ok _ -> None) with
+        | _ :: _ as errors -> Error errors
+        | [] ->
+            parsed
+            |> List.collect (function Ok ts -> ts | Error _ -> [])
+            |> List.distinct
+            |> Ok
 
 let rec private parseSyncArgs (acc: SyncArgs) (args: string list) : CommandParseResult<SyncArgs> =
     match args with
@@ -216,11 +228,11 @@ let private sync (args: string list) =
             Console.Error.WriteLine "--all cannot be combined with skill names."
             1
         else
-            match parseTargets parsed.Targets with
-            | Error badTargets ->
+            match parseTargets "--to" parsed.Targets with
+            | Error targetErrors ->
                 // Every bad target is reported, same as every bad skill name is.
-                for t in badTargets do
-                    Console.Error.WriteLine $"Unknown target: {t} (expected {expectedTargets})"
+                for line in targetErrors do
+                    Console.Error.WriteLine line
 
                 1
             | Ok [] ->
@@ -283,12 +295,11 @@ let private unsync (args: string list) =
         Console.Error.WriteLine "  sklz unsync --all --from claude,codex"
         1
     | Parsed parsed ->
-        let sourceNames = splitValues parsed.Sources
-
-        if not parsed.Sources.IsEmpty && sourceNames.IsEmpty then
-            Console.Error.WriteLine "Missing value for --source (expected a configured source name)."
+        match splitStrictValues "--source" "a configured source name" parsed.Sources with
+        | Error msg ->
+            Console.Error.WriteLine msg
             1
-        else
+        | Ok sourceNames ->
             let selectorCount =
                 (if not parsed.Names.IsEmpty then 1 else 0)
                 + (if not sourceNames.IsEmpty then 1 else 0)
@@ -298,10 +309,10 @@ let private unsync (args: string list) =
                 Console.Error.WriteLine "Specify only one of: skill names, --source, or --all."
                 1
             else
-                match parseTargets parsed.Targets with
-                | Error badTargets ->
-                    for t in badTargets do
-                        Console.Error.WriteLine $"Unknown target: {t} (expected {expectedTargets})"
+                match parseTargets "--from" parsed.Targets with
+                | Error targetErrors ->
+                    for line in targetErrors do
+                        Console.Error.WriteLine line
 
                     1
                 | Ok [] ->

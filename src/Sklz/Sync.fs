@@ -132,6 +132,7 @@ type RemovedKind =
 type SkipReason =
     | LinkedElsewhere of target: string
     | AmbiguousCopy of otherSources: string list
+    | IsSourceDirectory
     | NotASkillDir
     | NotADirectory
 
@@ -139,6 +140,10 @@ type UnsyncDecision =
     | Remove of RemovedKind
     | NotInstalled
     | Skip of SkipReason
+
+type StaleLink =
+    { SkillName: string
+      ResolvedTarget: string }
 
 let private stripWindowsExtendedPrefix (path: string) =
     if path.StartsWith(@"\\?\", StringComparison.Ordinal) then
@@ -149,44 +154,199 @@ let private stripWindowsExtendedPrefix (path: string) =
 let private normalizeFullPath (path: string) =
     Path.TrimEndingDirectorySeparator(Path.GetFullPath(stripWindowsExtendedPrefix path))
 
-let private normalizeLinkTarget (targetParent: string) (rawTarget: string) =
+let private tryGetLinkTarget (path: string) : string option =
+    match FileInfo(path).LinkTarget with
+    | link when not (isNull link) -> Some link
+    | _ ->
+        match DirectoryInfo(path).LinkTarget with
+        | link when not (isNull link) -> Some link
+        | _ -> None
+
+let private volumeSeesEntry (candidate: string) : bool =
+    Directory.Exists candidate
+    || File.Exists candidate
+    || Option.isSome (tryGetLinkTarget candidate)
+
+/// Resolve [skillName] inside [targetParent] using the volume's own lookup
+/// semantics (O(1) syscall first) and returning the on-disk entry path so
+/// case-insensitive volumes match entries whose casing differs.
+let resolveExistingEntry (targetParent: string) (skillName: string) : string option =
+    if not (Directory.Exists targetParent) then
+        None
+    else
+        let candidate = Path.Combine(targetParent, skillName)
+
+        if not (volumeSeesEntry candidate) then
+            None
+        else
+            let entries = Directory.EnumerateFileSystemEntries(targetParent) |> Seq.toList
+
+            match entries |> List.tryFind (fun p -> String.Equals(Path.GetFileName p, skillName, StringComparison.Ordinal)) with
+            | Some exact -> Some exact
+            | None ->
+                entries
+                |> List.tryFind (fun p -> String.Equals(Path.GetFileName p, skillName, StringComparison.OrdinalIgnoreCase))
+                |> Option.orElse (Some candidate)
+
+let private splitAfterRoot (fullPath: string) : string * string list =
+    let root = Path.GetPathRoot fullPath
+
+    let rootNorm =
+        if String.IsNullOrEmpty root then
+            ""
+        elif root.Length >= 2 && root.[1] = ':' then
+            Char.ToUpperInvariant(root.[0]).ToString() + root.Substring 1
+        else
+            root
+
+    let remainder =
+        if String.IsNullOrEmpty root then fullPath
+        else fullPath.Substring root.Length
+
+    let segments =
+        remainder.Split(
+            [| Path.DirectorySeparatorChar; Path.AltDirectorySeparatorChar |],
+            StringSplitOptions.RemoveEmptyEntries
+        )
+        |> Array.toList
+
+    rootNorm, segments
+
+/// Resolve symlinks along every existing component of [path] without requiring
+/// the leaf component to exist.
+let resolveRealPath (path: string) : string =
+    let rec loop (hops: int) (acc: string) (segments: string list) =
+        match segments with
+        | [] -> Path.TrimEndingDirectorySeparator acc
+        | seg :: rest ->
+            let next = Path.Combine(acc, seg)
+
+            match tryGetLinkTarget next with
+            | Some linkTarget when hops < 40 ->
+                let cleanedTarget = stripWindowsExtendedPrefix linkTarget
+
+                let resolvedStep =
+                    if Path.IsPathRooted cleanedTarget then
+                        Path.GetFullPath cleanedTarget
+                    else
+                        Path.GetFullPath(Path.Combine(acc, cleanedTarget))
+
+                let newRoot, newSegs = splitAfterRoot resolvedStep
+                loop (hops + 1) newRoot (newSegs @ rest)
+            | _ -> loop hops next rest
+
+    let full = normalizeFullPath path
+    let root, segments = splitAfterRoot full
+    loop 0 root segments
+
+/// Canonicalize on-disk casing for each existing segment of an already
+/// symlink-resolved path. Invoked only when two paths differ solely in case.
+let private canonicalizeExistingCase (resolvedPath: string) : string =
+    let root, segments = splitAfterRoot resolvedPath
+
+    let rec loop (acc: string) (remaining: string list) =
+        match remaining with
+        | [] -> Path.TrimEndingDirectorySeparator acc
+        | seg :: rest ->
+            let next =
+                try
+                    match resolveExistingEntry acc seg with
+                    | Some actual -> actual
+                    | None -> Path.Combine(acc, seg)
+                with _ ->
+                    Path.Combine(acc, seg)
+
+            loop next rest
+
+    loop root segments
+
+let private canonicalPathsEqual (a: string) (b: string) : bool =
+    if String.Equals(a, b, StringComparison.Ordinal) then
+        true
+    elif not (String.Equals(a, b, StringComparison.OrdinalIgnoreCase)) then
+        false
+    else
+        String.Equals(canonicalizeExistingCase a, canonicalizeExistingCase b, StringComparison.Ordinal)
+
+/// Canonical physical identity of a directory entry slot (resolving symlinks
+/// in the parent directory, without following a symlink at the leaf itself).
+let entrySlotKey (path: string) : string =
+    let full = normalizeFullPath path
+    let parent = Path.GetDirectoryName full
+    let name = Path.GetFileName full
+
+    if String.IsNullOrEmpty parent then
+        full
+    else
+        let realParent = resolveRealPath parent
+
+        let actualName =
+            try
+                match resolveExistingEntry realParent name with
+                | Some actual -> Path.GetFileName actual
+                | None -> name
+            with _ ->
+                name
+
+        Path.Combine(realParent, actualName)
+
+/// Resolve a symlink's [rawTarget] relative to the physical containing
+/// directory of [targetParent], then resolve symlinks along the destination.
+let resolveLinkDestination (targetParent: string) (rawTarget: string) : string =
     let cleaned = stripWindowsExtendedPrefix rawTarget
 
     let combined =
-        if Path.IsPathRooted cleaned then cleaned
-        else Path.Combine(targetParent, cleaned)
+        if Path.IsPathRooted cleaned then
+            cleaned
+        else
+            let realParent = resolveRealPath targetParent
+            Path.Combine(realParent, cleaned)
 
-    Path.TrimEndingDirectorySeparator(Path.GetFullPath combined)
+    resolveRealPath combined
 
-let private pathComparison =
-    if OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() then
-        StringComparison.OrdinalIgnoreCase
+let isSameOrInside (candidate: string) (root: string) : bool =
+    let withSep (p: string) =
+        if p.EndsWith(Path.DirectorySeparatorChar) then p
+        else p + Path.DirectorySeparatorChar.ToString()
+
+    if String.Equals(candidate, root, StringComparison.Ordinal)
+       || candidate.StartsWith(withSep root, StringComparison.Ordinal) then
+        true
+    elif String.Equals(candidate, root, StringComparison.OrdinalIgnoreCase)
+         || candidate.StartsWith(withSep root, StringComparison.OrdinalIgnoreCase) then
+        let canonCandidate = canonicalizeExistingCase candidate
+        let canonRoot = canonicalizeExistingCase root
+
+        String.Equals(canonCandidate, canonRoot, StringComparison.Ordinal)
+        || canonCandidate.StartsWith(withSep canonRoot, StringComparison.Ordinal)
     else
-        StringComparison.Ordinal
+        false
 
-let private pathsEqual (a: string) (b: string) =
-    String.Equals(a, b, pathComparison)
-
-/// Read-only inspection of [target], without following symlinks.
+/// Read-only inspection of [target], without following a symlink at [target],
+/// using volume lookup semantics to detect entries whose casing differs.
 let inspect (target: string) : TargetEntry =
-    if not (entryExists target) then
+    let parent = Path.GetDirectoryName target
+    let name = Path.GetFileName target
+
+    if String.IsNullOrEmpty parent || String.IsNullOrEmpty name then
         Missing
     else
-        let fileLink = FileInfo(target).LinkTarget
-        let dirLink = DirectoryInfo(target).LinkTarget
-
-        match fileLink, dirLink with
-        | link, _ when not (isNull link) -> Link link
-        | _, link when not (isNull link) -> Link link
-        | _ ->
-            if isRealDirectory target then
-                RealDir(File.Exists(Path.Combine(target, "SKILL.md")))
-            else
-                File
+        match resolveExistingEntry parent name with
+        | None -> Missing
+        | Some actualPath ->
+            match tryGetLinkTarget actualPath with
+            | Some link -> Link link
+            | None ->
+                if isRealDirectory actualPath then
+                    RealDir(File.Exists(Path.Combine(actualPath, "SKILL.md")))
+                else
+                    File
 
 /// Pure ownership & safety decision for unsyncing one (target, skillName) slot.
 let decide
     (targetParent: string)
+    (targetPath: string)
+    (configuredSourceRoots: string list)
     (selectedSourcePaths: string list)
     (otherOwners: string list)
     (entry: TargetEntry)
@@ -194,24 +354,109 @@ let decide
     match entry with
     | Missing -> NotInstalled
     | Link rawTarget ->
-        let resolvedLink = normalizeLinkTarget targetParent rawTarget
-        let normalizedSelected = selectedSourcePaths |> List.map normalizeFullPath
+        let resolvedLink = resolveLinkDestination targetParent rawTarget
+        let targetSlot = entrySlotKey targetPath
 
-        if normalizedSelected |> List.exists (pathsEqual resolvedLink) then
+        let selfSlots, externalSelected =
+            selectedSourcePaths
+            |> List.partition (fun p -> canonicalPathsEqual (entrySlotKey p) targetSlot)
+
+        let matchesSelected =
+            externalSelected
+            |> List.map resolveRealPath
+            |> List.exists (canonicalPathsEqual resolvedLink)
+
+        if matchesSelected then
             Remove RemovedKind.Link
+        elif not (List.isEmpty selfSlots) then
+            Skip IsSourceDirectory
         else
             Skip(LinkedElsewhere resolvedLink)
-    | RealDir true ->
-        if List.isEmpty otherOwners then
+    | RealDir hasSkillMd ->
+        let realTarget = resolveRealPath targetPath
+
+        let overlapsSource =
+            configuredSourceRoots
+            |> List.map resolveRealPath
+            |> List.exists (fun srcRoot -> isSameOrInside realTarget srcRoot || isSameOrInside srcRoot realTarget)
+
+        if overlapsSource then
+            Skip IsSourceDirectory
+        elif not hasSkillMd then
+            Skip NotASkillDir
+        elif List.isEmpty otherOwners then
             Remove RemovedKind.Copy
         else
             Skip(AmbiguousCopy otherOwners)
-    | RealDir false -> Skip NotASkillDir
     | File -> Skip NotADirectory
 
-/// Apply a previously computed unsync decision. Only removes when Remove.
-let apply (targetPath: string) (decision: UnsyncDecision) : unit =
+let private unlinkOnly (path: string) : Result<unit, string> =
+    match tryGetLinkTarget path with
+    | None -> Error "target entry changed before removal (no longer a symlink)"
+    | Some _ ->
+        try
+            File.Delete path
+            Ok()
+        with :? UnauthorizedAccessException ->
+            // On Windows, File.Delete rejects directory symlinks;
+            // Directory.Delete(path, false) removes only the reparse point.
+            Directory.Delete(path, recursive = false)
+            Ok()
+
+let private deleteRealDirOnly (path: string) : Result<unit, string> =
+    if Option.isSome (tryGetLinkTarget path) then
+        Error "target entry changed before removal (replaced by a symlink)"
+    elif not (isRealDirectory path) then
+        Error "target entry changed before removal (no longer a directory)"
+    else
+        Directory.Delete(path, recursive = true)
+        Ok()
+
+/// Apply a previously computed unsync decision. Link removals only unlink
+/// symlinks and never fall back to recursive deletion.
+let apply (targetPath: string) (decision: UnsyncDecision) : Result<unit, string> =
+    let actualPath =
+        let parent = Path.GetDirectoryName targetPath
+        let name = Path.GetFileName targetPath
+
+        if String.IsNullOrEmpty parent || String.IsNullOrEmpty name then
+            targetPath
+        else
+            resolveExistingEntry parent name |> Option.defaultValue targetPath
+
     match decision with
-    | Remove _ -> removeEntry targetPath
+    | Remove RemovedKind.Link -> unlinkOnly actualPath
+    | Remove RemovedKind.Copy -> deleteRealDirOnly actualPath
     | NotInstalled
-    | Skip _ -> ()
+    | Skip _ -> Ok()
+
+/// Find dangling symlinks directly inside [targetParent] whose resolved
+/// destination sits under [sourceRoot] and no longer exists on disk.
+let discoverStaleLinks (targetParent: string) (sourceRoot: string) : StaleLink list =
+    if not (Directory.Exists targetParent) then
+        []
+    else
+        let realSourceRoot = resolveRealPath sourceRoot
+        let realTargetParent = resolveRealPath targetParent
+
+        if isSameOrInside realTargetParent realSourceRoot then
+            []
+        else
+            Directory.EnumerateFileSystemEntries(targetParent)
+            |> Seq.sort
+            |> Seq.choose (fun entryPath ->
+                match tryGetLinkTarget entryPath with
+                | None -> None
+                | Some rawTarget ->
+                    let resolved = resolveLinkDestination targetParent rawTarget
+
+                    if not (Directory.Exists resolved)
+                       && not (File.Exists resolved)
+                       && isSameOrInside resolved realSourceRoot
+                       && not (String.Equals(resolved, realSourceRoot, StringComparison.Ordinal)) then
+                        Some
+                            { SkillName = Path.GetFileName entryPath
+                              ResolvedTarget = resolved }
+                    else
+                        None)
+            |> Seq.toList

@@ -121,96 +121,145 @@ let private splitQualified (raw: string) =
     | -1 -> None, raw
     | i -> Some(raw.Substring(0, i)), raw.Substring(i + 1)
 
-/// Turn one raw (possibly qualified) name into a (source, skill) pair, or into
-/// the lines explaining why it can't be resolved. [scanned] is every source
-/// paired with its skills, scanned once for the whole batch. [command] and
-/// [targetFlag] are echoed back in the qualified-form hint.
+type private IndexedSkill =
+    { SourceId: int
+      Source: SkillSource
+      SkillName: string
+      SourcePath: string }
+
+let private scanSources (cfg: AppConfig) : (int * SkillSource * Skill list) list =
+    cfg.Sources |> List.indexed |> List.map (fun (idx, s) -> idx, s, Scanner.scan s.Path)
+
+/// Turn one raw (possibly qualified) name into matching skill entries, or into
+/// the lines explaining why it can't be resolved. [entries] holds every known
+/// (sourceId, source, skillName, sourcePath) candidate. [allSources] lists all
+/// configured sources so unknown-source errors report known names.
 let private resolveName
     (command: string)
     (targetFlag: string)
-    (scanned: (SkillSource * Skill list) list)
+    (allSources: (int * SkillSource) list)
+    (entries: IndexedSkill list)
     (targetsLabel: string)
     (raw: string)
-    : Result<SkillSource * Skill, string list> =
+    : Result<IndexedSkill list, string list> =
     let sourceName, skillName = splitQualified raw
 
     match sourceName with
     | Some name ->
-        match scanned |> List.tryFind (fun (s, _) -> s.Name = name) with
-        | None ->
-            let known = scanned |> List.map (fun (s, _) -> s.Name) |> String.concat ", "
+        let matchingSources = allSources |> List.filter (fun (_, s) -> s.Name = name)
+
+        match matchingSources with
+        | [] ->
+            let known =
+                allSources
+                |> List.map (fun (_, s) -> s.Name)
+                |> List.distinct
+                |> String.concat ", "
+
             Error [ $"No source named '{name}' in config. Known sources: {known}" ]
-        | Some(source, skills) ->
-            match skills |> List.tryFind (fun s -> s.Name = skillName) with
-            | None -> Error [ $"No skill named '{skillName}' under {source.Name} ({source.Path})." ]
-            | Some skill -> Ok(source, skill)
+        | sources ->
+            let matchingIds = sources |> List.map fst |> Set.ofList
+
+            let candidates =
+                entries
+                |> List.filter (fun e -> Set.contains e.SourceId matchingIds && e.SkillName = skillName)
+
+            let distinctPaths =
+                candidates
+                |> List.map (fun e -> Sync.resolveRealPath e.SourcePath)
+                |> List.distinct
+
+            match candidates with
+            | [] ->
+                let paths = sources |> List.map (fun (_, s) -> s.Path) |> String.concat ", "
+                Error [ $"No skill named '{skillName}' under {name} ({paths})." ]
+            | _ when List.length distinctPaths > 1 ->
+                Error
+                    [ $"Skill name '{name}/{skillName}' is ambiguous because multiple configured sources share the name '{name}':"
+                      for c in candidates do
+                          $"  {c.Source.Name} ({c.Source.Path})" ]
+            | _ -> Ok candidates
     | None ->
-        let candidates =
-            scanned
-            |> List.collect (fun (source, skills) ->
-                skills |> List.filter (fun s -> s.Name = skillName) |> List.map (fun s -> source, s))
+        let candidates = entries |> List.filter (fun e -> e.SkillName = skillName)
+
+        let distinctPaths =
+            candidates
+            |> List.map (fun e -> Sync.resolveRealPath e.SourcePath)
+            |> List.distinct
 
         match candidates with
         | [] -> Error [ $"No skill named '{skillName}' in any configured source." ]
-        | [ (source, skill) ] -> Ok(source, skill)
+        | _ when List.length distinctPaths = 1 -> Ok candidates
         | many ->
-            let first, _ = List.head many
+            let first = List.head many
 
             Error
                 [ $"Skill name '{skillName}' is ambiguous across sources:"
-                  for source, _ in many do
-                      $"  {source.Name}/{skillName}"
-                  $"Re-run with the qualified form, e.g. `sklz {command} {first.Name}/{skillName} {targetFlag} {targetsLabel}`." ]
-
-let private scanSources (cfg: AppConfig) =
-    cfg.Sources |> List.map (fun s -> s, Scanner.scan s.Path)
+                  for entry in many do
+                      $"  {entry.Source.Name}/{skillName}"
+                  $"Re-run with the qualified form, e.g. `sklz {command} {first.Source.Name}/{skillName} {targetFlag} {targetsLabel}`." ]
 
 let private resolveNames
     (command: string)
     (targetFlag: string)
-    (scanned: (SkillSource * Skill list) list)
+    (allSources: (int * SkillSource) list)
+    (entries: IndexedSkill list)
     (targetsLabel: string)
     (rawNames: string list)
-    : Result<(SkillSource * Skill) list, string list> =
-    let resolved = rawNames |> List.map (resolveName command targetFlag scanned targetsLabel)
+    : Result<IndexedSkill list, string list> =
+    let resolved =
+        rawNames
+        |> List.map (resolveName command targetFlag allSources entries targetsLabel)
 
     match resolved |> List.collect (function Error lines -> lines | Ok _ -> []) with
     | _ :: _ as errors -> Error errors
     | [] ->
         resolved
-        |> List.choose (function Ok pair -> Some pair | Error _ -> None)
-        |> List.distinctBy (fun (_, s) -> s.SourcePath)
+        |> List.collect (function Ok items -> items | Error _ -> [])
+        |> List.distinctBy (fun e -> e.SourceId, e.SkillName, e.SourcePath)
         |> Ok
 
 let private resolveSources
-    (scanned: (SkillSource * Skill list) list)
+    (allSources: (int * SkillSource) list)
+    (entries: IndexedSkill list)
     (sourceNames: string list)
-    : Result<(SkillSource * Skill) list, string list> =
-    let known = scanned |> List.map (fun (s, _) -> s.Name) |> String.concat ", "
+    : Result<IndexedSkill list, string list> =
+    let known =
+        allSources
+        |> List.map (fun (_, s) -> s.Name)
+        |> List.distinct
+        |> String.concat ", "
 
     let resolved =
         sourceNames
         |> List.distinct
         |> List.map (fun name ->
-            match scanned |> List.tryFind (fun (s, _) -> s.Name = name) with
-            | None -> Error [ $"No source named '{name}' in config. Known sources: {known}" ]
-            | Some(source, skills) -> Ok(skills |> List.map (fun skill -> source, skill)))
+            let matchingSources = allSources |> List.filter (fun (_, s) -> s.Name = name)
+
+            match matchingSources with
+            | [] -> Error [ $"No source named '{name}' in config. Known sources: {known}" ]
+            | sources ->
+                let matchingIds = sources |> List.map fst |> Set.ofList
+                Ok(entries |> List.filter (fun e -> Set.contains e.SourceId matchingIds)))
 
     match resolved |> List.collect (function Error lines -> lines | Ok _ -> []) with
     | _ :: _ as errors -> Error errors
     | [] ->
         resolved
-        |> List.collect (function Ok pairs -> pairs | Error _ -> [])
-        |> List.distinctBy (fun (_, s) -> s.SourcePath)
+        |> List.collect (function Ok items -> items | Error _ -> [])
+        |> List.distinctBy (fun e -> e.SourceId, e.SkillName, e.SourcePath)
         |> Ok
 
-let private validateSkillTargetPaths (cfg: AppConfig) (targets: Target list) (skills: Skill list) : string list =
-    [ for skill in skills |> List.distinctBy (fun s -> s.Name) do
+let private validateSkillNameTargetPaths (cfg: AppConfig) (targets: Target list) (skillNames: string list) : string list =
+    [ for skillName in skillNames |> List.distinct do
           for target in targets do
-              match Sync.tryTargetPath (Sync.targetRoot cfg target) skill.Name with
+              match Sync.tryTargetPath (Sync.targetRoot cfg target) skillName with
               | Ok _ -> ()
               | Error msg -> yield msg ]
     |> List.distinct
+
+let private validateSkillTargetPaths (cfg: AppConfig) (targets: Target list) (skills: Skill list) : string list =
+    skills |> List.map (fun s -> s.Name) |> validateSkillNameTargetPaths cfg targets
 
 /// Non-interactive sync of a batch of skills into a batch of targets. Every
 /// name is resolved first; if any one of them fails the whole batch aborts
@@ -223,24 +272,40 @@ let syncBatch (rawNames: string list) (useAll: bool) (targets: Target list) : in
     | Ok cfg ->
         let targetsLabel = targets |> List.map Target.name |> String.concat ","
         let scanned = scanSources cfg
+        let allSources = scanned |> List.map (fun (id, src, _) -> id, src)
 
-        let resolvedPairs =
+        let indexedEntries =
+            scanned
+            |> List.collect (fun (id, src, skills) ->
+                skills
+                |> List.map (fun s ->
+                    { SourceId = id
+                      Source = src
+                      SkillName = s.Name
+                      SourcePath = s.SourcePath }))
+
+        let skillsByKey =
+            scanned
+            |> List.collect (fun (id, _, skills) -> skills |> List.map (fun s -> (id, s.SourcePath), s))
+            |> Map.ofList
+
+        let resolvedEntries =
             if useAll then
-                scanned
-                |> List.collect (fun (source, skills) -> skills |> List.map (fun s -> source, s))
-                |> List.distinctBy (fun (_, s) -> s.SourcePath)
-                |> Ok
+                Ok indexedEntries
             else
-                resolveNames "sync" "--to" scanned targetsLabel rawNames
+                resolveNames "sync" "--to" allSources indexedEntries targetsLabel rawNames
 
-        match resolvedPairs with
+        match resolvedEntries with
         | Error errors ->
             for line in errors do
                 eprintfn $"{line}"
 
             1
-        | Ok pairs ->
-            let skills = pairs |> List.map snd
+        | Ok entries ->
+            let skills =
+                entries
+                |> List.choose (fun e -> Map.tryFind (e.SourceId, e.SourcePath) skillsByKey)
+                |> List.distinctBy (fun s -> s.SourcePath)
 
             match validateSkillTargetPaths cfg targets skills with
             | _ :: _ as pathErrors ->
@@ -305,43 +370,80 @@ let private skipReasonLabel =
     | Sync.AmbiguousCopy others ->
         let joined = String.concat ", " others
         $"copy, also in {joined}"
+    | Sync.IsSourceDirectory -> "is a configured source directory"
     | Sync.NotASkillDir -> "not a skill directory"
     | Sync.NotADirectory -> "not a directory"
 
+let private discoverStaleEntries
+    (cfg: AppConfig)
+    (allSources: (int * SkillSource) list)
+    (targets: Target list)
+    : IndexedSkill list =
+    [ for target in targets do
+          let parent = Sync.targetRoot cfg target
+
+          for id, source in allSources do
+              let stale =
+                  try
+                      Sync.discoverStaleLinks parent source.Path
+                  with _ ->
+                      []
+
+              for link in stale do
+                  yield
+                      { SourceId = id
+                        Source = source
+                        SkillName = link.SkillName
+                        SourcePath = link.ResolvedTarget } ]
+    |> List.distinctBy (fun e -> e.SourceId, e.SkillName, e.SourcePath)
+
 let private runOneUnsync
     (cfg: AppConfig)
+    (configuredSourceRoots: string list)
     (dryRun: bool)
+    (plannedRemovals: Set<string>)
     (skillName: string)
     (selectedPaths: string list)
     (otherOwners: string list)
     (target: Target)
-    : UnsyncItemOutcome =
+    : UnsyncItemOutcome * Set<string> =
     let parent = Sync.targetRoot cfg target
 
     match Sync.tryTargetPath parent skillName with
     | Error msg ->
         Console.Error.WriteLine $"  {skillName} ← {Target.name target} (failed: {msg})"
-        ItemFailed
+        ItemFailed, plannedRemovals
     | Ok targetPath ->
         try
-            let entry = Sync.inspect targetPath
-            let decision = Sync.decide parent selectedPaths otherOwners entry
+            let slotKey = Sync.entrySlotKey targetPath
 
-            match decision with
-            | Sync.Remove _ when dryRun ->
-                Console.WriteLine $"  {skillName} ← {Target.name target} (would remove)"
-                ItemWouldRemove
-            | Sync.Remove _ ->
-                Sync.apply targetPath decision
-                Console.WriteLine $"  {skillName} ← {Target.name target} (removed)"
-                ItemRemoved
-            | Sync.NotInstalled -> ItemNotInstalled
-            | Sync.Skip reason ->
-                Console.WriteLine $"  {skillName} ← {Target.name target} (skipped: {skipReasonLabel reason})"
-                ItemSkipped
+            if dryRun && Set.contains slotKey plannedRemovals then
+                ItemNotInstalled, plannedRemovals
+            else
+                let entry = Sync.inspect targetPath
+
+                let decision =
+                    Sync.decide parent targetPath configuredSourceRoots selectedPaths otherOwners entry
+
+                match decision with
+                | Sync.Remove _ when dryRun ->
+                    Console.WriteLine $"  {skillName} ← {Target.name target} (would remove)"
+                    ItemWouldRemove, Set.add slotKey plannedRemovals
+                | Sync.Remove _ ->
+                    match Sync.apply targetPath decision with
+                    | Ok() ->
+                        Console.WriteLine $"  {skillName} ← {Target.name target} (removed)"
+                        ItemRemoved, plannedRemovals
+                    | Error msg ->
+                        Console.Error.WriteLine $"  {skillName} ← {Target.name target} (failed: {msg})"
+                        ItemFailed, plannedRemovals
+                | Sync.NotInstalled -> ItemNotInstalled, plannedRemovals
+                | Sync.Skip reason ->
+                    Console.WriteLine $"  {skillName} ← {Target.name target} (skipped: {skipReasonLabel reason})"
+                    ItemSkipped, plannedRemovals
         with ex ->
             Console.Error.WriteLine $"  {skillName} ← {Target.name target} (failed: {ex.Message})"
-            ItemFailed
+            ItemFailed, plannedRemovals
 
 /// Non-interactive unsync of a batch of skills from a batch of targets.
 /// Validation completes before any entry is removed, and each (skill, target)
@@ -354,33 +456,47 @@ let unsyncBatch (selection: UnsyncSelection) (targets: Target list) (dryRun: boo
     | Ok cfg ->
         let targetsLabel = targets |> List.map Target.name |> String.concat ","
         let scanned = scanSources cfg
+        let allSources = scanned |> List.map (fun (id, src, _) -> id, src)
+        let configuredSourceRoots = cfg.Sources |> List.map (fun s -> s.Path)
 
-        let resolvedPairs =
+        let scannedEntries =
+            scanned
+            |> List.collect (fun (id, src, skills) ->
+                skills
+                |> List.map (fun s ->
+                    { SourceId = id
+                      Source = src
+                      SkillName = s.Name
+                      SourcePath = s.SourcePath }))
+
+        let staleEntries = discoverStaleEntries cfg allSources targets
+
+        let allEntries =
+            scannedEntries @ staleEntries
+            |> List.distinctBy (fun e -> e.SourceId, e.SkillName, Sync.resolveRealPath e.SourcePath)
+
+        let resolvedEntries =
             match selection with
-            | AllSources ->
-                scanned
-                |> List.collect (fun (source, skills) -> skills |> List.map (fun s -> source, s))
-                |> List.distinctBy (fun (_, s) -> s.SourcePath)
-                |> Ok
-            | BySources sourceNames -> resolveSources scanned sourceNames
-            | ByNames rawNames -> resolveNames "unsync" "--from" scanned targetsLabel rawNames
+            | AllSources -> Ok allEntries
+            | BySources sourceNames -> resolveSources allSources allEntries sourceNames
+            | ByNames rawNames -> resolveNames "unsync" "--from" allSources allEntries targetsLabel rawNames
 
-        match resolvedPairs with
+        match resolvedEntries with
         | Error errors ->
             for line in errors do
                 Console.Error.WriteLine line
 
             1
-        | Ok pairs ->
-            let skills = pairs |> List.map snd
+        | Ok entries ->
+            let skillNames = entries |> List.map (fun e -> e.SkillName)
 
-            match validateSkillTargetPaths cfg targets skills with
+            match validateSkillNameTargetPaths cfg targets skillNames with
             | _ :: _ as pathErrors ->
                 for line in pathErrors do
                     Console.Error.WriteLine line
 
                 1
-            | [] when List.isEmpty pairs ->
+            | [] when List.isEmpty entries ->
                 match selection with
                 | BySources _ -> Console.WriteLine "No skills found in the specified source(s)."
                 | _ -> Console.WriteLine "No skills found in any configured source."
@@ -388,20 +504,30 @@ let unsyncBatch (selection: UnsyncSelection) (targets: Target list) (dryRun: boo
                 0
             | [] ->
                 let grouped =
-                    pairs
-                    |> List.groupBy (fun (_, skill) -> skill.Name)
-                    |> List.map (fun (skillName, entries) ->
-                        let selectedPaths = entries |> List.map (fun (_, s) -> s.SourcePath) |> List.distinct
-                        let selectedSources = entries |> List.map (fun (src, _) -> src.Name) |> Set.ofList
+                    entries
+                    |> List.groupBy (fun e -> e.SkillName)
+                    |> List.map (fun (skillName, groupEntries) ->
+                        let selectedPaths =
+                            groupEntries |> List.map (fun e -> e.SourcePath) |> List.distinct
+
+                        let selectedIds =
+                            groupEntries |> List.map (fun e -> e.SourceId) |> Set.ofList
+
+                        let selectedRealPaths =
+                            selectedPaths |> List.map Sync.resolveRealPath |> Set.ofList
 
                         let otherOwners =
                             scanned
-                            |> List.choose (fun (src, sourceSkills) ->
-                                if not (Set.contains src.Name selectedSources)
-                                   && sourceSkills |> List.exists (fun s -> s.Name = skillName) then
+                            |> List.choose (fun (id, src, sourceSkills) ->
+                                if not (Set.contains id selectedIds)
+                                   && sourceSkills
+                                      |> List.exists (fun s ->
+                                          s.Name = skillName
+                                          && not (Set.contains (Sync.resolveRealPath s.SourcePath) selectedRealPaths)) then
                                     Some src.Name
                                 else
                                     None)
+                            |> List.distinct
 
                         skillName, selectedPaths, otherOwners)
 
@@ -414,10 +540,30 @@ let unsyncBatch (selection: UnsyncSelection) (targets: Target list) (dryRun: boo
                 else
                     Console.WriteLine $"{prefix} {skillCount} skill(s) from {targetCount} target(s):"
 
-                let results =
+                let operations =
                     [ for skillName, selectedPaths, otherOwners in grouped do
                           for target in targets do
-                              runOneUnsync cfg dryRun skillName selectedPaths otherOwners target ]
+                              skillName, selectedPaths, otherOwners, target ]
+
+                let revResults, _ =
+                    operations
+                    |> List.fold
+                        (fun (acc, planned) (skillName, selectedPaths, otherOwners, target) ->
+                            let outcome, nextPlanned =
+                                runOneUnsync
+                                    cfg
+                                    configuredSourceRoots
+                                    dryRun
+                                    planned
+                                    skillName
+                                    selectedPaths
+                                    otherOwners
+                                    target
+
+                            outcome :: acc, nextPlanned)
+                        ([], Set.empty)
+
+                let results = List.rev revResults
 
                 let removed = results |> List.filter ((=) ItemRemoved) |> List.length
                 let wouldRemove = results |> List.filter ((=) ItemWouldRemove) |> List.length
