@@ -428,7 +428,7 @@ let private canonicalizeExistingCase (resolvedPath: string) : string =
 
     loop root segments
 
-let private resolveWindowsLinksAndCase (walkedPath: string) : string =
+let private resolveWindowsLinks (walkedPath: string) : string =
     let rec walk (hops: int) (root: string) (acc: string) (segments: string list) =
         match segments with
         | [] -> Path.TrimEndingDirectorySeparator acc
@@ -442,14 +442,19 @@ let private resolveWindowsLinksAndCase (walkedPath: string) : string =
                     None
                 else
                     try
-                        match DirectoryInfo(next).ResolveLinkTarget(true) with
-                        | null ->
-                            match FileInfo(next).ResolveLinkTarget(true) with
-                            | null -> tryGetLinkTarget next
+                        let attrs = File.GetAttributes next
+
+                        if not (attrs.HasFlag FileAttributes.ReparsePoint) then
+                            None
+                        else
+                            match DirectoryInfo(next).ResolveLinkTarget(true) with
+                            | null ->
+                                match FileInfo(next).ResolveLinkTarget(true) with
+                                | null -> tryGetLinkTarget next
+                                | target -> Some target.FullName
                             | target -> Some target.FullName
-                        | target -> Some target.FullName
                     with _ ->
-                        tryGetLinkTarget next
+                        None
 
             match resolvedLink with
             | Some linkTarget ->
@@ -464,11 +469,11 @@ let private resolveWindowsLinksAndCase (walkedPath: string) : string =
             | None -> walk hops root next rest
 
     let root, segments = splitRawPath walkedPath
-    walk 0 root root segments |> canonicalizeExistingCase
+    walk 0 root root segments
 
 let private canonicalizeLongestExistingPrefix (walkedPath: string) : string =
     if OperatingSystem.IsWindows() then
-        resolveWindowsLinksAndCase walkedPath
+        resolveWindowsLinks walkedPath
     else
         let rec walkUp (current: string) (tail: string list) =
             match NativeUnix.tryRealPath current with
@@ -611,7 +616,10 @@ type TargetDirIndex =
 
 let buildTargetDirIndex (targetParent: string) : TargetDirIndex =
     let normalizedParent = normalizeConfiguredPath targetParent
-    let realParent = resolveRealPath normalizedParent
+
+    let realParent =
+        let resolved = resolveRealPath normalizedParent
+        if OperatingSystem.IsWindows() then canonicalizeExistingCase resolved else resolved
 
     let entries =
         if Directory.Exists normalizedParent then
