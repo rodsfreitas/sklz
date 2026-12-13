@@ -154,6 +154,18 @@ module private NativeUnix =
     [<DllImport("libc", EntryPoint = "free")>]
     extern void private free(IntPtr ptr)
 
+    [<DllImport("libc", EntryPoint = "access", SetLastError = true)>]
+    extern int private access(string path, int mode)
+
+    [<DllImport("libc", EntryPoint = "stat", SetLastError = true)>]
+    extern int private statDarwinArm64(string path, byte[] buf)
+
+    [<DllImport("libc", EntryPoint = "stat$INODE64", SetLastError = true)>]
+    extern int private statDarwinX64(string path, byte[] buf)
+
+    [<DllImport("libc", EntryPoint = "statx", SetLastError = true)>]
+    extern int private statxLinux(int dirfd, string pathname, int flags, uint32 mask, byte[] buf)
+
     let tryRealPath (path: string) : string option =
         let ptr = realpath (path, IntPtr.Zero)
 
@@ -167,6 +179,58 @@ module private NativeUnix =
             finally
                 free ptr
 
+    /// Returns Ok true if path exists & ancestors are traversable, Ok false if
+    /// genuinely missing (ENOENT/ENOTDIR), or Error on permission/access errors.
+    let checkAccess (path: string) : Result<bool, string> =
+        if access (path, 0) = 0 then
+            Ok true
+        else
+            let err = Marshal.GetLastPInvokeError()
+
+            match err with
+            | 2
+            | 20 -> Ok false
+            | 1
+            | 13 -> Error $"Permission denied accessing '{path}'."
+            | other -> Error $"Cannot access '{path}' (errno {other})."
+
+    /// Return (device, inode) for an existing path (following symlinks) so
+    /// bind mounts and aliases can be identified by kernel filesystem identity.
+    let tryFileIdentity (path: string) : (uint64 * uint64) option =
+        try
+            if OperatingSystem.IsMacOS() then
+                let buf = Array.zeroCreate<byte> 256
+
+                let rc =
+                    if RuntimeInformation.ProcessArchitecture = Architecture.X64 then
+                        statDarwinX64 (path, buf)
+                    else
+                        statDarwinArm64 (path, buf)
+
+                if rc = 0 then
+                    let dev = uint64 (BitConverter.ToUInt32(buf, 0))
+                    let ino = BitConverter.ToUInt64(buf, 8)
+                    Some(dev, ino)
+                else
+                    None
+            elif OperatingSystem.IsLinux() then
+                let buf = Array.zeroCreate<byte> 256
+                let atFdcwd = -100
+                let statxIno = 0x00000100u
+
+                if statxLinux (atFdcwd, path, 0, statxIno, buf) = 0 then
+                    let ino = BitConverter.ToUInt64(buf, 64)
+                    let devMajor = BitConverter.ToUInt32(buf, 128)
+                    let devMinor = BitConverter.ToUInt32(buf, 132)
+                    let dev = (uint64 devMajor <<< 32) ||| uint64 devMinor
+                    Some(dev, ino)
+                else
+                    None
+            else
+                None
+        with _ ->
+            None
+
 let stripWindowsExtendedPrefix (path: string) =
     if path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) then
         @"\\" + path.Substring 8
@@ -174,6 +238,63 @@ let stripWindowsExtendedPrefix (path: string) =
         path.Substring 4
     else
         path
+
+/// Normalize a configured path using the exact lexical rules .NET filesystem
+/// APIs use (collapsing `..` lexically via GetFullPath before canonicalizing).
+let normalizeConfiguredPath (path: string) : string =
+    Path.TrimEndingDirectorySeparator(Path.GetFullPath(stripWindowsExtendedPrefix path))
+
+/// Check whether a configured source or target directory exists and is
+/// readable. Distinguishes genuinely absent directories (Ok false) from
+/// inaccessible directories or non-traversable ancestors (Error).
+let checkDirectoryAccess (path: string) : Result<bool, string> =
+    let full = normalizeConfiguredPath path
+
+    if not (OperatingSystem.IsWindows()) then
+        match NativeUnix.checkAccess full with
+        | Error msg -> Error msg
+        | Ok false -> Ok false
+        | Ok true ->
+            if Directory.Exists full then
+                try
+                    Directory.EnumerateFileSystemEntries(full) |> Seq.truncate 1 |> Seq.length |> ignore
+                    Ok true
+                with ex ->
+                    Error ex.Message
+            else
+                Ok false
+    else
+        if Directory.Exists full then
+            try
+                Directory.EnumerateFileSystemEntries(full) |> Seq.truncate 1 |> Seq.length |> ignore
+                Ok true
+            with ex ->
+                Error ex.Message
+        else
+            let rec findNearestExisting (current: string) =
+                let parent = Path.GetDirectoryName current
+
+                if String.IsNullOrEmpty parent || String.Equals(parent, current, StringComparison.Ordinal) then
+                    None
+                elif Directory.Exists parent then
+                    Some parent
+                else
+                    findNearestExisting parent
+
+            match findNearestExisting full with
+            | None -> Ok false
+            | Some parent ->
+                try
+                    Directory.EnumerateFileSystemEntries(parent) |> Seq.truncate 1 |> Seq.length |> ignore
+                    Ok false
+                with ex ->
+                    Error ex.Message
+
+let tryFileIdentity (path: string) : (uint64 * uint64) option =
+    if OperatingSystem.IsWindows() then
+        None
+    else
+        NativeUnix.tryFileIdentity path
 
 let private tryGetLinkTarget (path: string) : string option =
     match FileInfo(path).LinkTarget with
@@ -201,8 +322,6 @@ let resolveExistingEntry (targetParent: string) (skillName: string) : string opt
         if not (volumeSeesEntry candidate) then
             None
         else
-            // On Unix, realpath on the parent + exact entry lookup handles
-            // case and Unicode normalization authoritatively.
             let entries = Directory.EnumerateFileSystemEntries(targetParent) |> Seq.toList
 
             match entries |> List.tryFind (fun p -> String.Equals(Path.GetFileName p, skillName, StringComparison.Ordinal)) with
@@ -300,6 +419,7 @@ let private canonicalizeLongestExistingPrefix (walkedPath: string) : string =
 /// Walk raw path components from [baseDir] in filesystem order: resolve each
 /// symlink component BEFORE processing subsequent `..` segments, then
 /// canonicalize the longest existing prefix via the OS filesystem.
+/// Used for raw symlink link targets (which kernels resolve symlink-before-..).
 let private resolveFromBase (baseDir: string) (rawPath: string) : string =
     let cleaned = stripWindowsExtendedPrefix rawPath
 
@@ -334,11 +454,11 @@ let private resolveFromBase (baseDir: string) (rawPath: string) : string =
     walk 0 startRoot startRoot startSegments
     |> canonicalizeLongestExistingPrefix
 
-/// Resolve symlinks, `..` hops after symlink expansion, case, and Unicode
-/// normalization along every existing component of [path], without requiring
-/// the leaf component to exist.
+/// Resolve a configured/API path consistently with .NET's lexical path
+/// normalization, then canonicalize symlinks, casing, and Unicode normalization
+/// along every existing component.
 let resolveRealPath (path: string) : string =
-    resolveFromBase (Directory.GetCurrentDirectory()) path
+    path |> normalizeConfiguredPath |> canonicalizeLongestExistingPrefix
 
 let private canonicalPathsEqual (a: string) (b: string) : bool =
     if String.Equals(a, b, StringComparison.Ordinal) then
@@ -352,12 +472,12 @@ let private canonicalPathsEqual (a: string) (b: string) : bool =
 /// casing, and Unicode normalization in the parent directory, without
 /// following a symlink at the leaf itself).
 let entrySlotKey (path: string) : string =
-    let cleaned = Path.TrimEndingDirectorySeparator(stripWindowsExtendedPrefix path)
-    let parent = Path.GetDirectoryName cleaned
-    let name = Path.GetFileName cleaned
+    let full = normalizeConfiguredPath path
+    let parent = Path.GetDirectoryName full
+    let name = Path.GetFileName full
 
     if String.IsNullOrEmpty name then
-        resolveRealPath cleaned
+        resolveRealPath full
     else
         let realParent =
             if String.IsNullOrEmpty parent then
@@ -374,6 +494,88 @@ let entrySlotKey (path: string) : string =
                 name
 
         Path.Combine(realParent, actualName)
+
+/// Pre-indexed directory listing for one target root so entry lookup and slot
+/// keying across hundreds of skills require only one directory enumeration.
+type TargetDirIndex =
+    { Parent: string
+      RealParent: string
+      ExactEntries: Map<string, string>
+      CaseEntries: Map<string, string list>
+      NfcEntries: Map<string, string list> }
+
+let buildTargetDirIndex (targetParent: string) : TargetDirIndex =
+    let normalizedParent = normalizeConfiguredPath targetParent
+    let realParent = resolveRealPath normalizedParent
+
+    let entries =
+        if Directory.Exists normalizedParent then
+            Directory.EnumerateFileSystemEntries(normalizedParent) |> Seq.toList
+        else
+            []
+
+    let exact =
+        entries
+        |> List.map (fun p -> Path.GetFileName p, p)
+        |> Map.ofList
+
+    let byCase =
+        entries
+        |> List.groupBy (fun p -> (Path.GetFileName p).ToLowerInvariant())
+        |> Map.ofList
+
+    let byNfc =
+        entries
+        |> List.groupBy (fun p -> (Path.GetFileName p).Normalize(Text.NormalizationForm.FormC).ToLowerInvariant())
+        |> Map.ofList
+
+    { Parent = normalizedParent
+      RealParent = realParent
+      ExactEntries = exact
+      CaseEntries = byCase
+      NfcEntries = byNfc }
+
+let resolveIndexedEntry (index: TargetDirIndex) (skillName: string) : string option =
+    match Map.tryFind skillName index.ExactEntries with
+    | Some exact -> Some exact
+    | None ->
+        let caseKey = skillName.ToLowerInvariant()
+        let nfcKey = skillName.Normalize(Text.NormalizationForm.FormC).ToLowerInvariant()
+
+        let candidates =
+            match Map.tryFind caseKey index.CaseEntries with
+            | Some hits -> hits
+            | None -> Map.tryFind nfcKey index.NfcEntries |> Option.defaultValue []
+
+        if List.isEmpty candidates then
+            None
+        else
+            let candidatePath = Path.Combine(index.Parent, skillName)
+
+            if volumeSeesEntry candidatePath then
+                candidates |> List.tryHead |> Option.orElse (Some candidatePath)
+            else
+                None
+
+let indexedSlotKey (index: TargetDirIndex) (skillName: string) : string =
+    let actualName =
+        match resolveIndexedEntry index skillName with
+        | Some actual -> Path.GetFileName actual
+        | None -> skillName
+
+    Path.Combine(index.RealParent, actualName)
+
+let inspectIndexed (index: TargetDirIndex) (skillName: string) : TargetEntry =
+    match resolveIndexedEntry index skillName with
+    | None -> Missing
+    | Some actualPath ->
+        match tryGetLinkTarget actualPath with
+        | Some link -> Link link
+        | None ->
+            if isRealDirectory actualPath then
+                RealDir(File.Exists(Path.Combine(actualPath, "SKILL.md")))
+            else
+                File
 
 /// Resolve a symlink's [rawTarget] relative to the physical containing
 /// directory of [targetParent], walking symlink components before `..` hops.
@@ -399,6 +601,35 @@ let isSameOrInside (candidate: string) (root: string) : bool =
     else
         false
 
+let private ancestorIdentities (path: string) : Set<uint64 * uint64> =
+    let rec walk (acc: Set<uint64 * uint64>) (current: string) =
+        let nextAcc =
+            match tryFileIdentity current with
+            | Some id -> Set.add id acc
+            | None -> acc
+
+        let parent = Path.GetDirectoryName current
+
+        if String.IsNullOrEmpty parent || String.Equals(parent, current, StringComparison.Ordinal) then
+            nextAcc
+        else
+            walk nextAcc parent
+
+    walk Set.empty (Path.TrimEndingDirectorySeparator path)
+
+let private directoriesOverlap (targetPath: string) (realTarget: string) (srcPath: string) : bool =
+    let realSrc = resolveRealPath srcPath
+
+    if isSameOrInside realTarget realSrc || isSameOrInside realSrc realTarget then
+        true
+    else
+        match tryFileIdentity targetPath, tryFileIdentity realSrc with
+        | Some targetId, Some srcId ->
+            targetId = srcId
+            || Set.contains srcId (ancestorIdentities targetPath)
+            || Set.contains targetId (ancestorIdentities realSrc)
+        | _ -> false
+
 /// Read-only inspection of [target], without following a symlink at [target],
 /// using volume lookup semantics to detect entries whose spelling differs.
 let inspect (target: string) : TargetEntry =
@@ -423,6 +654,7 @@ let inspect (target: string) : TargetEntry =
 let decide
     (targetParent: string)
     (targetPath: string)
+    (configuredSourceRootSlots: string list)
     (protectedSourcePaths: string list)
     (selectedSourcePaths: string list)
     (allowCopyRemoval: bool)
@@ -432,31 +664,34 @@ let decide
     match entry with
     | Missing -> NotInstalled
     | Link rawTarget ->
-        let resolvedLink = resolveLinkDestination targetParent rawTarget
         let targetSlot = entrySlotKey targetPath
 
-        let selfSlots, externalSelected =
-            selectedSourcePaths
-            |> List.partition (fun p -> canonicalPathsEqual (entrySlotKey p) targetSlot)
-
-        let matchesSelected =
-            externalSelected
-            |> List.map resolveRealPath
-            |> List.exists (canonicalPathsEqual resolvedLink)
-
-        if matchesSelected then
-            Remove RemovedKind.Link
-        elif not (List.isEmpty selfSlots) then
+        if configuredSourceRootSlots |> List.exists (canonicalPathsEqual targetSlot) then
             Skip IsSourceDirectory
         else
-            Skip(LinkedElsewhere resolvedLink)
+            let resolvedLink = resolveLinkDestination targetParent rawTarget
+
+            let selfSlots, externalSelected =
+                selectedSourcePaths
+                |> List.partition (fun p -> canonicalPathsEqual (entrySlotKey p) targetSlot)
+
+            let matchesSelected =
+                externalSelected
+                |> List.map resolveRealPath
+                |> List.exists (canonicalPathsEqual resolvedLink)
+
+            if matchesSelected then
+                Remove RemovedKind.Link
+            elif not (List.isEmpty selfSlots) then
+                Skip IsSourceDirectory
+            else
+                Skip(LinkedElsewhere resolvedLink)
     | RealDir hasSkillMd ->
         let realTarget = resolveRealPath targetPath
 
         let overlapsSource =
             protectedSourcePaths
-            |> List.map resolveRealPath
-            |> List.exists (fun srcPath -> isSameOrInside realTarget srcPath || isSameOrInside srcPath realTarget)
+            |> List.exists (directoriesOverlap targetPath realTarget)
 
         if overlapsSource then
             Skip IsSourceDirectory
