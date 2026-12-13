@@ -179,26 +179,32 @@ let private splitStrictValues (flagName: string) (expected: string) (rawValues: 
     go [] rawValues
 
 let private parseTargets (flagName: string) (rawValues: string list) : Result<Target list, string list> =
-    match splitStrictValues flagName expectedTargets rawValues with
-    | Error msg -> Error [ msg ]
-    | Ok tokens ->
-        let parseToken (token: string) =
-            if token.Equals("all", StringComparison.OrdinalIgnoreCase) then
-                Ok Target.all
+    let parseToken (token: string) =
+        if String.IsNullOrEmpty token then
+            Error $"Empty value in {flagName} (expected {expectedTargets})."
+        elif token.Equals("all", StringComparison.OrdinalIgnoreCase) then
+            Ok Target.all
+        else
+            match Target.tryParse token with
+            | Some target -> Ok [ target ]
+            | None -> Error $"Unknown target: {token} (expected {expectedTargets})"
+
+    let parsed =
+        rawValues
+        |> List.collect (fun raw ->
+            if String.IsNullOrWhiteSpace raw then
+                [ "" ]
             else
-                match Target.tryParse token with
-                | Some target -> Ok [ target ]
-                | None -> Error $"Unknown target: {token} (expected {expectedTargets})"
+                raw.Split(',') |> Array.map (fun s -> s.Trim()) |> Array.toList)
+        |> List.map parseToken
 
-        let parsed = tokens |> List.map parseToken
-
-        match parsed |> List.choose (function Error msg -> Some msg | Ok _ -> None) with
-        | _ :: _ as errors -> Error errors
-        | [] ->
-            parsed
-            |> List.collect (function Ok ts -> ts | Error _ -> [])
-            |> List.distinct
-            |> Ok
+    match parsed |> List.choose (function Error msg -> Some msg | Ok _ -> None) |> List.distinct with
+    | _ :: _ as errors -> Error errors
+    | [] ->
+        parsed
+        |> List.collect (function Ok ts -> ts | Error _ -> [])
+        |> List.distinct
+        |> Ok
 
 let rec private parseSyncArgs (acc: SyncArgs) (args: string list) : CommandParseResult<SyncArgs> =
     match args with

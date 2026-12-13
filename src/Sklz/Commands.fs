@@ -1,6 +1,7 @@
 module Sklz.Commands
 
 open System
+open System.IO
 open Spectre.Console
 open Spectre.Console.Rendering
 open Sklz.Config
@@ -246,13 +247,24 @@ let private resolveName
                       $"  {entry.SourcePath}" ]
         | many ->
             let distinctBySource = many |> List.distinctBy (fun e -> e.SourceId)
-            let first = List.head distinctBySource
+            let distinctSourceNames = distinctBySource |> List.map (fun e -> e.Source.Name) |> List.distinct
 
-            Error
-                [ $"Skill name '{skillName}' is ambiguous across sources:"
-                  for entry in distinctBySource do
-                      $"  {entry.Source.Name}/{skillName}"
-                  $"Re-run with the qualified form, e.g. `sklz {command} {first.Source.Name}/{skillName} {targetFlag} {targetsLabel}`." ]
+            if List.length distinctSourceNames = 1 then
+                let sharedName = List.head distinctSourceNames
+
+                Error
+                    [ $"Skill name '{skillName}' is ambiguous because multiple configured sources share the name '{sharedName}':"
+                      for entry in distinctBySource do
+                          $"  {entry.Source.Name} ({entry.Source.Path})"
+                      $"Rename the conflicting [sources.{sharedName}] section in config so each source has a unique name." ]
+            else
+                let first = List.head distinctBySource
+
+                Error
+                    [ $"Skill name '{skillName}' is ambiguous across sources:"
+                      for entry in distinctBySource do
+                          $"  {entry.Source.Name}/{skillName}"
+                      $"Re-run with the qualified form, e.g. `sklz {command} {first.Source.Name}/{skillName} {targetFlag} {targetsLabel}`." ]
 
 let private resolveNames
     (command: string)
@@ -443,10 +455,23 @@ let private checkSourcesAndTargetsAccess
     : string list =
     let sourceErrors =
         cfg.Sources
-        |> List.choose (fun src ->
-            match Sync.checkDirectoryAccess src.Path with
-            | Ok _ -> None
-            | Error msg -> Some $"Failed to inspect source '{src.Name}' ({src.Path}): {msg}")
+        |> List.collect (fun src ->
+            let normalizedRoot = Sync.normalizeConfiguredPath src.Path
+
+            match Sync.checkDirectoryAccess normalizedRoot with
+            | Error msg -> [ $"Failed to inspect source '{src.Name}' ({src.Path}): {msg}" ]
+            | Ok false -> []
+            | Ok true ->
+                try
+                    Directory.GetDirectories(normalizedRoot)
+                    |> Array.toList
+                    |> List.choose (fun childDir ->
+                        match Sync.checkDirectoryAccess childDir with
+                        | Ok _ -> None
+                        | Error msg ->
+                            Some $"Failed to inspect source '{src.Name}' subdirectory ({childDir}): {msg}")
+                with ex ->
+                    [ $"Failed to inspect source '{src.Name}' ({src.Path}): {ex.Message}" ])
 
     let targetErrors =
         targets
@@ -468,22 +493,25 @@ let private discoverStaleEntries
         [ for target in targets do
               let parent = Sync.normalizeConfiguredPath (Sync.targetRoot cfg target)
 
-              try
-                  let found =
-                      [ for id, source in allSources do
-                            for link in Sync.discoverStaleLinks parent source.Path do
-                                yield
-                                    { SourceId = id
-                                      Source = source
-                                      SkillName = link.SkillName
-                                      SourcePath = link.ResolvedTarget
-                                      IsStale = true } ]
+              for id, source in allSources do
+                  try
+                      match Sync.discoverStaleLinks parent source.Path with
+                      | Error errs -> yield Error errs
+                      | Ok links ->
+                          let found =
+                              links
+                              |> List.map (fun link ->
+                                  { SourceId = id
+                                    Source = source
+                                    SkillName = link.SkillName
+                                    SourcePath = link.ResolvedTarget
+                                    IsStale = true })
 
-                  yield Ok found
-              with ex ->
-                  yield Error $"Failed to inspect target '{Target.name target}' ({parent}): {ex.Message}" ]
+                          yield Ok found
+                  with ex ->
+                      yield Error [ $"Failed to inspect target '{Target.name target}' ({parent}): {ex.Message}" ] ]
 
-    match results |> List.choose (function Error msg -> Some msg | Ok _ -> None) with
+    match results |> List.collect (function Error errs -> errs | Ok _ -> []) with
     | _ :: _ as errors -> Error(List.distinct errors)
     | [] ->
         results
@@ -560,11 +588,10 @@ let private otherOwnersForSlot (ctx: TargetOwnershipContext) (slotKey: string) :
 
 let private planOneUnsync
     (targetContexts: Map<Target, TargetOwnershipContext>)
-    (configuredSourceRootSlots: string list)
-    (protectedSourcePaths: string list)
+    (protection: Sync.SourceProtectionIndex)
     (plannedSlots: Set<string>)
     (skillName: string)
-    (selectedPaths: string list)
+    (selectedSources: (string * string) list)
     (allowCopyRemoval: bool)
     (target: Target)
     : PlannedUnsync * Set<string> =
@@ -580,7 +607,8 @@ let private planOneUnsync
             if Set.contains slotKey plannedSlots then
                 PlannedNotInstalled, plannedSlots
             else
-                let entry = Sync.inspectIndexed ctx.DirIndex skillName
+                let actualPathOpt, entry = Sync.inspectIndexed ctx.DirIndex skillName
+                let actualPath = actualPathOpt |> Option.defaultValue targetPath
 
                 let otherOwners =
                     match entry with
@@ -588,52 +616,85 @@ let private planOneUnsync
                     | _ -> []
 
                 let decision =
-                    Sync.decide
+                    Sync.decideWithContext
                         parent
-                        targetPath
-                        configuredSourceRootSlots
-                        protectedSourcePaths
-                        selectedPaths
+                        actualPath
+                        slotKey
+                        protection
+                        selectedSources
                         allowCopyRemoval
                         otherOwners
                         entry
 
                 match decision with
                 | Sync.Remove _ ->
-                    PlannedRemove(skillName, target, targetPath, decision), Set.add slotKey plannedSlots
+                    PlannedRemove(skillName, target, actualPath, decision), Set.add slotKey plannedSlots
                 | Sync.NotInstalled -> PlannedNotInstalled, plannedSlots
                 | Sync.Skip reason -> PlannedSkip(skillName, target, reason), plannedSlots
         with ex ->
             PlannedFailed(skillName, target, ex.Message), plannedSlots
 
-let private executePlanned (dryRun: bool) (item: PlannedUnsync) : UnsyncItemOutcome =
-    match item with
-    | PlannedNotInstalled -> ItemNotInstalled
-    | PlannedSkip(skillName, target, reason) ->
-        Console.WriteLine $"  {skillName} ← {Target.name target} (skipped: {skipReasonLabel reason})"
-        ItemSkipped
-    | PlannedFailed(skillName, target, err) ->
-        Console.Error.WriteLine $"  {skillName} ← {Target.name target} (failed: {err})"
-        ItemFailed
-    | PlannedRemove(skillName, target, _, _) when dryRun ->
-        Console.WriteLine $"  {skillName} ← {Target.name target} (would remove)"
-        ItemWouldRemove
-    | PlannedRemove(skillName, target, targetPath, decision) ->
-        try
-            match Sync.apply targetPath decision with
-            | Ok() ->
-                Console.WriteLine $"  {skillName} ← {Target.name target} (removed)"
-                ItemRemoved
-            | Error msg ->
-                Console.Error.WriteLine $"  {skillName} ← {Target.name target} (failed: {msg})"
+let private executePlan (dryRun: bool) (plan: PlannedUnsync list) : UnsyncItemOutcome list =
+    if dryRun then
+        plan
+        |> List.map (function
+            | PlannedNotInstalled -> ItemNotInstalled
+            | PlannedSkip(skillName, target, reason) ->
+                Console.WriteLine $"  {skillName} ← {Target.name target} (skipped: {skipReasonLabel reason})"
+                ItemSkipped
+            | PlannedFailed(skillName, target, err) ->
+                Console.Error.WriteLine $"  {skillName} ← {Target.name target} (failed: {err})"
                 ItemFailed
-        with ex ->
-            Console.Error.WriteLine $"  {skillName} ← {Target.name target} (failed: {ex.Message})"
-            ItemFailed
+            | PlannedRemove(skillName, target, _, _) ->
+                Console.WriteLine $"  {skillName} ← {Target.name target} (would remove)"
+                ItemWouldRemove)
+    else
+        // Execute removals deepest-path-first so nested targets (e.g. a target
+        // root inside another target's skill directory) remove inner entries
+        // before outer recursive directory deletions.
+        let indexed = plan |> List.indexed
+
+        let removalResults =
+            indexed
+            |> List.choose (fun (idx, item) ->
+                match item with
+                | PlannedRemove(_, _, actualPath, decision) ->
+                    let depthKey = (Sync.resolveRealPath actualPath).Length
+                    Some(idx, depthKey, actualPath, decision)
+                | _ -> None)
+            |> List.sortByDescending (fun (_, depthKey, _, _) -> depthKey)
+            |> List.map (fun (idx, _, actualPath, decision) ->
+                let result =
+                    try
+                        Sync.applyExact actualPath decision
+                    with ex ->
+                        Error ex.Message
+
+                idx, result)
+            |> Map.ofList
+
+        indexed
+        |> List.map (fun (idx, item) ->
+            match item with
+            | PlannedNotInstalled -> ItemNotInstalled
+            | PlannedSkip(skillName, target, reason) ->
+                Console.WriteLine $"  {skillName} ← {Target.name target} (skipped: {skipReasonLabel reason})"
+                ItemSkipped
+            | PlannedFailed(skillName, target, err) ->
+                Console.Error.WriteLine $"  {skillName} ← {Target.name target} (failed: {err})"
+                ItemFailed
+            | PlannedRemove(skillName, target, _, _) ->
+                match Map.find idx removalResults with
+                | Ok() ->
+                    Console.WriteLine $"  {skillName} ← {Target.name target} (removed)"
+                    ItemRemoved
+                | Error msg ->
+                    Console.Error.WriteLine $"  {skillName} ← {Target.name target} (failed: {msg})"
+                    ItemFailed)
 
 /// Non-interactive unsync of a batch of skills from a batch of targets.
 /// Validation and ownership planning complete before any entry is removed, so
-/// chained symlinks, shared targets, and dry runs stay consistent.
+/// chained symlinks, nested targets, shared targets, and dry runs stay consistent.
 let unsyncBatch (selection: UnsyncSelection) (targets: Target list) (dryRun: bool) : int =
     match load (configPath ()) with
     | Error msg ->
@@ -651,16 +712,12 @@ let unsyncBatch (selection: UnsyncSelection) (targets: Target list) (dryRun: boo
             let scanned = scanSources cfg
             let allSources = scanned |> List.map (fun (id, src, _) -> id, src)
 
-            let configuredSourceRootSlots =
-                allSources
-                |> List.map (fun (_, s) -> Sync.entrySlotKey s.Path)
-                |> List.distinct
+            let configuredSourceRoots = allSources |> List.map (fun (_, s) -> s.Path)
 
-            let protectedSourcePaths =
-                (allSources |> List.map (fun (_, s) -> s.Path))
-                @ (scanned |> List.collect (fun (_, _, skills) -> skills |> List.map (fun s -> s.SourcePath)))
-                |> List.map Sync.resolveRealPath
-                |> List.distinct
+            let scannedSkillPaths =
+                scanned |> List.collect (fun (_, _, skills) -> skills |> List.map (fun s -> s.SourcePath))
+
+            let protection = Sync.buildSourceProtectionIndex configuredSourceRoots scannedSkillPaths
 
             let scannedEntries =
                 scanned
@@ -718,13 +775,16 @@ let unsyncBatch (selection: UnsyncSelection) (targets: Target list) (dryRun: boo
                             entries
                             |> List.groupBy (fun e -> e.SkillName)
                             |> List.map (fun (skillName, groupEntries) ->
-                                let selectedPaths =
-                                    groupEntries |> List.map (fun e -> e.SourcePath) |> List.distinct
+                                let selectedSources =
+                                    groupEntries
+                                    |> List.map (fun e -> e.SourcePath)
+                                    |> List.distinct
+                                    |> List.map (fun p -> Sync.fastEntrySlotKey p, Sync.resolveRealPath p)
 
                                 let allowCopyRemoval =
                                     groupEntries |> List.exists (fun e -> not e.IsStale)
 
-                                skillName, selectedPaths, allowCopyRemoval)
+                                skillName, selectedSources, allowCopyRemoval)
 
                         let skillCount = List.length grouped
                         let targetCount = List.length targets
@@ -736,29 +796,28 @@ let unsyncBatch (selection: UnsyncSelection) (targets: Target list) (dryRun: boo
                             Console.WriteLine $"{prefix} {skillCount} skill(s) from {targetCount} target(s):"
 
                         let operations =
-                            [ for skillName, selectedPaths, allowCopyRemoval in grouped do
+                            [ for skillName, selectedSources, allowCopyRemoval in grouped do
                                   for target in targets do
-                                      skillName, selectedPaths, allowCopyRemoval, target ]
+                                      skillName, selectedSources, allowCopyRemoval, target ]
 
                         let revPlan, _ =
                             operations
                             |> List.fold
-                                (fun (acc, planned) (skillName, selectedPaths, allowCopyRemoval, target) ->
+                                (fun (acc, planned) (skillName, selectedSources, allowCopyRemoval, target) ->
                                     let item, nextPlanned =
                                         planOneUnsync
                                             targetContexts
-                                            configuredSourceRootSlots
-                                            protectedSourcePaths
+                                            protection
                                             planned
                                             skillName
-                                            selectedPaths
+                                            selectedSources
                                             allowCopyRemoval
                                             target
 
                                     item :: acc, nextPlanned)
                                 ([], Set.empty)
 
-                        let results = revPlan |> List.rev |> List.map (executePlanned dryRun)
+                        let results = revPlan |> List.rev |> executePlan dryRun
 
                         let removed = results |> List.filter ((=) ItemRemoved) |> List.length
                         let wouldRemove = results |> List.filter ((=) ItemWouldRemove) |> List.length
