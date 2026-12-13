@@ -117,3 +117,101 @@ let syncSkill (strategy: SyncStrategy) (sourceDir: string) (targetParent: string
     match strategy with
     | Copy -> copySkill sourceDir targetParent skillName
     | Symlink -> symlinkSkill sourceDir targetParent skillName
+
+type TargetEntry =
+    | Missing
+    | Link of rawTarget: string
+    | RealDir of hasSkillMd: bool
+    | File
+
+[<RequireQualifiedAccess>]
+type RemovedKind =
+    | Link
+    | Copy
+
+type SkipReason =
+    | LinkedElsewhere of target: string
+    | AmbiguousCopy of otherSources: string list
+    | NotASkillDir
+    | NotADirectory
+
+type UnsyncDecision =
+    | Remove of RemovedKind
+    | NotInstalled
+    | Skip of SkipReason
+
+let private stripWindowsExtendedPrefix (path: string) =
+    if path.StartsWith(@"\\?\", StringComparison.Ordinal) then
+        path.Substring 4
+    else
+        path
+
+let private normalizeFullPath (path: string) =
+    Path.TrimEndingDirectorySeparator(Path.GetFullPath(stripWindowsExtendedPrefix path))
+
+let private normalizeLinkTarget (targetParent: string) (rawTarget: string) =
+    let cleaned = stripWindowsExtendedPrefix rawTarget
+
+    let combined =
+        if Path.IsPathRooted cleaned then cleaned
+        else Path.Combine(targetParent, cleaned)
+
+    Path.TrimEndingDirectorySeparator(Path.GetFullPath combined)
+
+let private pathComparison =
+    if OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() then
+        StringComparison.OrdinalIgnoreCase
+    else
+        StringComparison.Ordinal
+
+let private pathsEqual (a: string) (b: string) =
+    String.Equals(a, b, pathComparison)
+
+/// Read-only inspection of [target], without following symlinks.
+let inspect (target: string) : TargetEntry =
+    if not (entryExists target) then
+        Missing
+    else
+        let fileLink = FileInfo(target).LinkTarget
+        let dirLink = DirectoryInfo(target).LinkTarget
+
+        match fileLink, dirLink with
+        | link, _ when not (isNull link) -> Link link
+        | _, link when not (isNull link) -> Link link
+        | _ ->
+            if isRealDirectory target then
+                RealDir(File.Exists(Path.Combine(target, "SKILL.md")))
+            else
+                File
+
+/// Pure ownership & safety decision for unsyncing one (target, skillName) slot.
+let decide
+    (targetParent: string)
+    (selectedSourcePaths: string list)
+    (otherOwners: string list)
+    (entry: TargetEntry)
+    : UnsyncDecision =
+    match entry with
+    | Missing -> NotInstalled
+    | Link rawTarget ->
+        let resolvedLink = normalizeLinkTarget targetParent rawTarget
+        let normalizedSelected = selectedSourcePaths |> List.map normalizeFullPath
+
+        if normalizedSelected |> List.exists (pathsEqual resolvedLink) then
+            Remove RemovedKind.Link
+        else
+            Skip(LinkedElsewhere resolvedLink)
+    | RealDir true ->
+        if List.isEmpty otherOwners then
+            Remove RemovedKind.Copy
+        else
+            Skip(AmbiguousCopy otherOwners)
+    | RealDir false -> Skip NotASkillDir
+    | File -> Skip NotADirectory
+
+/// Apply a previously computed unsync decision. Only removes when Remove.
+let apply (targetPath: string) (decision: UnsyncDecision) : unit =
+    match decision with
+    | Remove _ -> removeEntry targetPath
+    | NotInstalled
+    | Skip _ -> ()

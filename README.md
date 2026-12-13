@@ -65,6 +65,10 @@ sklz sync
 
 # Or sync every skill to Claude without prompts (useful for agents).
 sklz sync --all --to claude
+
+# Preview and remove all skills from one source across every target.
+sklz unsync --source personal --from all --dry-run
+sklz unsync --source personal --from all
 ```
 
 ## License
@@ -101,7 +105,12 @@ dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude
 # batch: several skills, several targets, or everything
 dotnet run --project src/Sklz/Sklz.fsproj -- sync pp iterate commit --to claude
 dotnet run --project src/Sklz/Sklz.fsproj -- sync my-skill --to claude,codex,pi,agy
-dotnet run --project src/Sklz/Sklz.fsproj -- sync --all --to claude
+dotnet run --project src/Sklz/Sklz.fsproj -- sync --all --to all
+
+# unsync specific skills, an entire source, or everything (with optional --dry-run)
+dotnet run --project src/Sklz/Sklz.fsproj -- unsync my-skill --from claude
+dotnet run --project src/Sklz/Sklz.fsproj -- unsync --source work --from all --dry-run
+dotnet run --project src/Sklz/Sklz.fsproj -- unsync --source work --from all
 ```
 
 ## Configuration
@@ -162,19 +171,38 @@ source = "~/ai-skills"
   skill, then choose targets.
 - `sync <name>... --to <targets>` — installs the named skills into the named
   targets, searching every source. `<targets>` is `claude`, `codex`, `pi`, `agy`,
-  or a comma-separated list (`claude,codex,pi,agy`). Pi defaults to
+  `all`, or a comma-separated list (`claude,codex,pi,agy`). Pi defaults to
   `~/.pi/agent/skills` and Agy defaults to `~/.gemini/config/skills`.
   If a name exists in more than one
   source the command lists the candidates; disambiguate with
   `sync <source>/<name> --to …`. The `[sync] strategy` controls whether skills
   are copied (the default) or directory-symlinked.
 - `sync --all --to <targets>` — installs every skill from every source.
+- `unsync <name>... --from <targets>` — removes the named skills from the named
+  targets (`claude`, `codex`, `pi`, `agy`, `all`, or a comma-separated list).
+  Disambiguate shared names with `<source>/<name>`.
+- `unsync --source <name>... --from <targets>` — removes every skill from the
+  named source(s) (repeatable or comma-separated).
+- `unsync --all --from <targets>` — removes every skill from every configured
+  source. Add `--dry-run` to preview removals and skips without touching disk.
 
-The whole batch is validated before anything is copied: an ambiguous name, an
-unknown skill, or an invalid target aborts with nothing written, and every
-offending name is reported rather than just the first. Each copy prints
-`name → target (created|overwritten)`, followed by a summary count. The command
-exits non-zero if any copy failed.
+Ownership and safety for `unsync`:
+- Symlinks (working or broken) are unlinked only when their target matches a
+  selected source path; symlinks pointing elsewhere are skipped and reported.
+- Real directories containing `SKILL.md` are removed when no unselected
+  configured source owns the same skill name; otherwise they are skipped as
+  ambiguous copies (unless `--all` selects every owning source).
+- Directories without `SKILL.md` and regular files are never removed.
+- If two targets are configured with the same directory path, the second target
+  reports the already-removed entry as not installed.
+
+The whole batch is validated before anything is modified: an ambiguous name, an
+unknown skill or source, an unsafe skill name, or an invalid target aborts with
+nothing changed, and every offending name is reported rather than just the
+first. Each sync prints `name → target (created|overwritten)` and each unsync
+prints `name ← target (removed|would remove|skipped: …)` (omitting per-line
+output for entries that are not installed), followed by a summary count. Both
+commands exit non-zero if any operation failed.
 
 Drift detection, doctor, symlink strategy, etc. come in later iterations.
 
@@ -187,8 +215,8 @@ src/Sklz/
   Config.fs        load/write ~/.sklz/config.toml (multi-source aware)
   Scanner.fs       discover {skill}/SKILL.md under a source folder
   Inventory.fs     join source skills with per-target install state, per source
-  Sync.fs          copy a skill folder into a target
+  Sync.fs          copy/symlink/unsync skill folders for a target
   Table.fs         ASCII table renderer
-  Commands.fs      init + list + sync
+  Commands.fs      init + list + sync + unsync
   Program.fs       arg dispatch
 ```

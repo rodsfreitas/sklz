@@ -37,9 +37,17 @@ let private sourceUsage =
 let private syncUsage =
     [ "  sklz sync                          Interactively pick skills + targets (needs a TTY)"
       "  sklz sync <name>... --to <targets> Copy the named skills into the named targets"
-      "                                     <targets> is claude, codex, pi, agy, or a comma-separated list"
+      "                                     <targets> is claude, codex, pi, agy, all, or a comma-separated list"
       "                                     (qualify as <source>/<name> if the name is ambiguous)"
       "  sklz sync --all --to <targets>     Copy every skill from every source" ]
+
+let private unsyncUsage =
+    [ "  sklz unsync <name>... --from <targets>          Remove the named skills from the named targets"
+      "                                                  <targets> is claude, codex, pi, agy, all, or a comma-separated list"
+      "                                                  (qualify as <source>/<name> if the name is ambiguous)"
+      "  sklz unsync --source <name>... --from <targets> Remove every skill from the named source(s)"
+      "  sklz unsync --all --from <targets>              Remove every skill from every source"
+      "  sklz unsync ... --dry-run                       Preview removals and skips without modifying files" ]
 
 let private commonUsage =
     [ "  sklz --version, -v                 Show the installed version"
@@ -47,37 +55,69 @@ let private commonUsage =
 
 let private examples =
     [ "Examples:"
-      "  sklz sync pp --to claude,codex,pi,agy    one skill into all targets"
+      "  sklz sync pp --to all                    one skill into all targets"
       "  sklz sync pp iterate commit --to claude  several skills at once"
-      "  sklz sync notes/pp --to claude          a name that exists in two sources"
+      "  sklz sync notes/pp --to claude           a name that exists in two sources"
+      "  sklz sync --all --to claude              every skill, every source"
+      "  sklz unsync pp --from claude             remove one skill from a target"
+      "  sklz unsync --source work --from all     remove every skill from a source"
+      "  sklz unsync --source work --from all --dry-run  preview before removing" ]
+
+let private syncExamples =
+    [ "Examples:"
+      "  sklz sync pp --to all                    one skill into all targets"
+      "  sklz sync pp iterate commit --to claude  several skills at once"
+      "  sklz sync notes/pp --to claude           a name that exists in two sources"
       "  sklz sync --all --to claude              every skill, every source" ]
+
+let private unsyncExamples =
+    [ "Examples:"
+      "  sklz unsync pp --from claude                    remove one skill from a target"
+      "  sklz unsync notes/pp --from claude,codex        disambiguate a shared skill name"
+      "  sklz unsync --source work --from all --dry-run  preview removing a whole source"
+      "  sklz unsync --source work --from all            remove every skill from a source"
+      "  sklz unsync --all --from claude                 remove all configured skills from claude" ]
 
 let private scriptingNotes =
     [ "Scripting:"
       "  Every form except bare `sklz sync` is non-interactive; prefer those in"
       "  scripts and agents, and use `sklz list --json` to inspect state."
-      "  A batch is validated before anything is copied, so an unknown skill, an"
-      "  ambiguous name or a bad target aborts with nothing written — fix the"
-      "  reported names and re-run; a failed batch leaves no partial state."
-      "  Exit code is 0 on success, 1 on any error or failed copy."
+      "  A batch is validated before anything is modified, so an unknown skill, an"
+      "  unknown source, an ambiguous name or a bad target aborts with nothing"
+      "  changed — fix the reported names and re-run."
+      "  Exit code is 0 on success, 1 on any error or failed operation."
       "  SKLZ_CONFIG=<path> reads config from somewhere other than the default." ]
 
 let private writeUsage (writer: string -> unit) lines =
     lines |> List.iter writer
 
 let private usage writer =
-    banner @ initUsage @ listUsage @ sourceUsage @ syncUsage @ commonUsage @ [ "" ] @ examples @ [ "" ] @ scriptingNotes
+    banner
+    @ initUsage
+    @ listUsage
+    @ sourceUsage
+    @ syncUsage
+    @ unsyncUsage
+    @ commonUsage
+    @ [ "" ]
+    @ examples
+    @ [ "" ]
+    @ scriptingNotes
     |> writeUsage writer
 
 let private listHelp writer =
     banner @ listUsage |> writeUsage writer
 
 let private syncHelp writer =
-    banner @ syncUsage @ [ "" ] @ examples @ [ "" ] @ scriptingNotes
+    banner @ syncUsage @ [ "" ] @ syncExamples @ [ "" ] @ scriptingNotes
     |> writeUsage writer
 
-let private writeOut line = printfn "%s" line
-let private writeErr line = eprintfn "%s" line
+let private unsyncHelp writer =
+    banner @ unsyncUsage @ [ "" ] @ unsyncExamples @ [ "" ] @ scriptingNotes
+    |> writeUsage writer
+
+let private writeOut (line: string) = Console.WriteLine line
+let private writeErr (line: string) = Console.Error.WriteLine line
 
 let private unknown (argv: string list) =
     let cmd = String.concat " " argv
@@ -121,7 +161,32 @@ type private SyncArgs =
 
 let private noSyncArgs = { Names = []; All = false; Targets = [] }
 
-let private expectedTargets = "'claude', 'codex', 'pi', or 'agy'"
+let private expectedTargets = "'claude', 'codex', 'pi', 'agy', or 'all'"
+
+let private splitValues (rawValues: string list) =
+    rawValues
+    |> List.collect (fun s -> s.Split(',') |> Array.toList)
+    |> List.map (fun s -> s.Trim())
+    |> List.filter (fun s -> s <> "")
+
+let private parseTargets (rawValues: string list) : Result<Target list, string list> =
+    let parseToken (token: string) =
+        if token.Equals("all", StringComparison.OrdinalIgnoreCase) then
+            Ok Target.all
+        else
+            match Target.tryParse token with
+            | Some target -> Ok [ target ]
+            | None -> Error token
+
+    let parsed = rawValues |> splitValues |> List.map parseToken
+
+    match parsed |> List.choose (function Error bad -> Some bad | Ok _ -> None) with
+    | _ :: _ as badTargets -> Error badTargets
+    | [] ->
+        parsed
+        |> List.collect (function Ok ts -> ts | Error _ -> [])
+        |> List.distinct
+        |> Ok
 
 let rec private parseSyncArgs (acc: SyncArgs) (args: string list) : CommandParseResult<SyncArgs> =
     match args with
@@ -130,6 +195,8 @@ let rec private parseSyncArgs (acc: SyncArgs) (args: string list) : CommandParse
         HelpRequested
     | [] -> Parsed acc
     | "--all" :: rest -> parseSyncArgs { acc with All = true } rest
+    | "--to" :: value :: _ when value.StartsWith "-" ->
+        ParseError $"Missing value for --to (expected {expectedTargets})."
     | "--to" :: value :: rest -> parseSyncArgs { acc with Targets = acc.Targets @ [ value ] } rest
     | [ "--to" ] -> ParseError $"Missing value for --to (expected {expectedTargets})."
     | arg :: rest when arg.StartsWith "--to=" ->
@@ -141,36 +208,115 @@ let private sync (args: string list) =
     match parseSyncArgs noSyncArgs args with
     | HelpRequested -> 0
     | ParseError msg ->
-        eprintfn $"{msg}"
+        Console.Error.WriteLine msg
         1
     | Parsed parsed when parsed.Names.IsEmpty && not parsed.All && parsed.Targets.IsEmpty -> syncInteractive ()
     | Parsed parsed ->
-        let rawTargets =
-            parsed.Targets
-            |> List.collect (fun s -> s.Split(',') |> Array.toList)
-            |> List.map (fun s -> s.Trim())
-            |> List.filter (fun s -> s <> "")
-
-        let badTargets = rawTargets |> List.filter (Target.tryParse >> Option.isNone)
-
         if parsed.All && not parsed.Names.IsEmpty then
-            eprintfn "--all cannot be combined with skill names."
-            1
-        elif not badTargets.IsEmpty then
-            // Every bad target is reported, same as every bad skill name is.
-            for t in badTargets do
-                eprintfn $"Unknown target: {t} (expected {expectedTargets})"
-
-            1
-        elif rawTargets.IsEmpty then
-            eprintfn $"Missing --to (expected {expectedTargets})."
-            1
-        elif parsed.Names.IsEmpty && not parsed.All then
-            eprintfn "No skills given. Pass one or more skill names, or --all."
+            Console.Error.WriteLine "--all cannot be combined with skill names."
             1
         else
-            let targets = rawTargets |> List.choose Target.tryParse |> List.distinct
-            syncBatch parsed.Names parsed.All targets
+            match parseTargets parsed.Targets with
+            | Error badTargets ->
+                // Every bad target is reported, same as every bad skill name is.
+                for t in badTargets do
+                    Console.Error.WriteLine $"Unknown target: {t} (expected {expectedTargets})"
+
+                1
+            | Ok [] ->
+                Console.Error.WriteLine $"Missing --to (expected {expectedTargets})."
+                1
+            | Ok _ when parsed.Names.IsEmpty && not parsed.All ->
+                Console.Error.WriteLine "No skills given. Pass one or more skill names, or --all."
+                1
+            | Ok targets -> syncBatch parsed.Names parsed.All targets
+
+type private UnsyncArgs =
+    { Names: string list
+      Sources: string list
+      All: bool
+      DryRun: bool
+      /// Raw `--from` values, still to be split on commas and parsed.
+      Targets: string list }
+
+let private noUnsyncArgs =
+    { Names = []
+      Sources = []
+      All = false
+      DryRun = false
+      Targets = [] }
+
+let rec private parseUnsyncArgs (acc: UnsyncArgs) (args: string list) : CommandParseResult<UnsyncArgs> =
+    match args with
+    | "--help" :: _ | "-h" :: _ ->
+        unsyncHelp writeOut
+        HelpRequested
+    | [] -> Parsed acc
+    | "--all" :: rest -> parseUnsyncArgs { acc with All = true } rest
+    | "--dry-run" :: rest -> parseUnsyncArgs { acc with DryRun = true } rest
+    | "--source" :: value :: _ when value.StartsWith "-" ->
+        ParseError "Missing value for --source (expected a configured source name)."
+    | "--source" :: value :: rest -> parseUnsyncArgs { acc with Sources = acc.Sources @ [ value ] } rest
+    | [ "--source" ] -> ParseError "Missing value for --source (expected a configured source name)."
+    | arg :: rest when arg.StartsWith "--source=" ->
+        parseUnsyncArgs { acc with Sources = acc.Sources @ [ arg.Substring 9 ] } rest
+    | "--from" :: value :: _ when value.StartsWith "-" ->
+        ParseError $"Missing value for --from (expected {expectedTargets})."
+    | "--from" :: value :: rest -> parseUnsyncArgs { acc with Targets = acc.Targets @ [ value ] } rest
+    | [ "--from" ] -> ParseError $"Missing value for --from (expected {expectedTargets})."
+    | arg :: rest when arg.StartsWith "--from=" ->
+        parseUnsyncArgs { acc with Targets = acc.Targets @ [ arg.Substring 7 ] } rest
+    | arg :: _ when arg.StartsWith "-" -> ParseError $"Unknown option: {arg}"
+    | name :: rest -> parseUnsyncArgs { acc with Names = acc.Names @ [ name ] } rest
+
+let private unsync (args: string list) =
+    match parseUnsyncArgs noUnsyncArgs args with
+    | HelpRequested -> 0
+    | ParseError msg ->
+        Console.Error.WriteLine msg
+        1
+    | Parsed parsed when parsed = noUnsyncArgs ->
+        Console.Error.WriteLine "sklz unsync requires skill names, --source <name>, or --all, plus --from <targets>."
+        Console.Error.WriteLine "Examples:"
+        Console.Error.WriteLine "  sklz unsync pp --from claude"
+        Console.Error.WriteLine "  sklz unsync --source work --from all --dry-run"
+        Console.Error.WriteLine "  sklz unsync --all --from claude,codex"
+        1
+    | Parsed parsed ->
+        let sourceNames = splitValues parsed.Sources
+
+        if not parsed.Sources.IsEmpty && sourceNames.IsEmpty then
+            Console.Error.WriteLine "Missing value for --source (expected a configured source name)."
+            1
+        else
+            let selectorCount =
+                (if not parsed.Names.IsEmpty then 1 else 0)
+                + (if not sourceNames.IsEmpty then 1 else 0)
+                + (if parsed.All then 1 else 0)
+
+            if selectorCount > 1 then
+                Console.Error.WriteLine "Specify only one of: skill names, --source, or --all."
+                1
+            else
+                match parseTargets parsed.Targets with
+                | Error badTargets ->
+                    for t in badTargets do
+                        Console.Error.WriteLine $"Unknown target: {t} (expected {expectedTargets})"
+
+                    1
+                | Ok [] ->
+                    Console.Error.WriteLine $"Missing --from (expected {expectedTargets})."
+                    1
+                | Ok _ when selectorCount = 0 ->
+                    Console.Error.WriteLine "No skills given. Pass one or more skill names, --source <name>, or --all."
+                    1
+                | Ok targets ->
+                    let selection =
+                        if parsed.All then AllSources
+                        elif not sourceNames.IsEmpty then BySources sourceNames
+                        else ByNames parsed.Names
+
+                    unsyncBatch selection targets parsed.DryRun
 
 let private run (argv: string list) =
     match argv with
@@ -184,12 +330,12 @@ let private run (argv: string list) =
         0
     | [ "source"; "add" ]
     | [ "source"; "add"; _ ] ->
-        eprintfn "Missing arguments: expected <name> <path>."
+        Console.Error.WriteLine "Missing arguments: expected <name> <path>."
         1
     | "source" :: "add" :: arg :: _ -> unknownArg "source add" arg
     | "source" :: arg :: _ -> unknownArg "source" arg
     | [ "source" ] ->
-        eprintfn "Missing source subcommand: expected 'add'."
+        Console.Error.WriteLine "Missing source subcommand: expected 'add'."
         1
     | "list" :: rest ->
         match parseListArgs rest with
@@ -197,8 +343,10 @@ let private run (argv: string list) =
         | HelpRequested -> 0
         | ParseError arg -> unknownArg "list" arg
     | "sync" :: rest -> sync rest
+    | "unsync" :: rest -> unsync rest
     | [ "--version" ] | [ "-v" ] -> printVersion (); 0
     | [ "help"; "sync" ] -> syncHelp writeOut; 0
+    | [ "help"; "unsync" ] -> unsyncHelp writeOut; 0
     | [ "help"; "list" ] -> listHelp writeOut; 0
     | [ "help" ] | [ "--help" ] | [ "-h" ] -> usage writeOut; 0
     | other -> unknown other
