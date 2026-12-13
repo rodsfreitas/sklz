@@ -2,6 +2,7 @@ module Sklz.Sync
 
 open System
 open System.IO
+open System.Runtime.InteropServices
 open Sklz.Config
 open Sklz.Domain
 
@@ -132,6 +133,7 @@ type RemovedKind =
 type SkipReason =
     | LinkedElsewhere of target: string
     | AmbiguousCopy of otherSources: string list
+    | CopyNotOwnedBySelectedSource
     | IsSourceDirectory
     | NotASkillDir
     | NotADirectory
@@ -145,14 +147,33 @@ type StaleLink =
     { SkillName: string
       ResolvedTarget: string }
 
-let private stripWindowsExtendedPrefix (path: string) =
-    if path.StartsWith(@"\\?\", StringComparison.Ordinal) then
+module private NativeUnix =
+    [<DllImport("libc", EntryPoint = "realpath", SetLastError = true)>]
+    extern IntPtr private realpath(string path, IntPtr resolvedPath)
+
+    [<DllImport("libc", EntryPoint = "free")>]
+    extern void private free(IntPtr ptr)
+
+    let tryRealPath (path: string) : string option =
+        let ptr = realpath (path, IntPtr.Zero)
+
+        if ptr = IntPtr.Zero then
+            None
+        else
+            try
+                match Marshal.PtrToStringUTF8 ptr with
+                | null -> None
+                | resolved -> Some(Path.TrimEndingDirectorySeparator resolved)
+            finally
+                free ptr
+
+let stripWindowsExtendedPrefix (path: string) =
+    if path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) then
+        @"\\" + path.Substring 8
+    elif path.StartsWith(@"\\?\", StringComparison.Ordinal) then
         path.Substring 4
     else
         path
-
-let private normalizeFullPath (path: string) =
-    Path.TrimEndingDirectorySeparator(Path.GetFullPath(stripWindowsExtendedPrefix path))
 
 let private tryGetLinkTarget (path: string) : string option =
     match FileInfo(path).LinkTarget with
@@ -169,7 +190,8 @@ let private volumeSeesEntry (candidate: string) : bool =
 
 /// Resolve [skillName] inside [targetParent] using the volume's own lookup
 /// semantics (O(1) syscall first) and returning the on-disk entry path so
-/// case-insensitive volumes match entries whose casing differs.
+/// case-insensitive and normalization-insensitive volumes match entries whose
+/// spelling differs.
 let resolveExistingEntry (targetParent: string) (skillName: string) : string option =
     if not (Directory.Exists targetParent) then
         None
@@ -179,17 +201,30 @@ let resolveExistingEntry (targetParent: string) (skillName: string) : string opt
         if not (volumeSeesEntry candidate) then
             None
         else
+            // On Unix, realpath on the parent + exact entry lookup handles
+            // case and Unicode normalization authoritatively.
             let entries = Directory.EnumerateFileSystemEntries(targetParent) |> Seq.toList
 
             match entries |> List.tryFind (fun p -> String.Equals(Path.GetFileName p, skillName, StringComparison.Ordinal)) with
             | Some exact -> Some exact
             | None ->
-                entries
-                |> List.tryFind (fun p -> String.Equals(Path.GetFileName p, skillName, StringComparison.OrdinalIgnoreCase))
-                |> Option.orElse (Some candidate)
+                match entries |> List.tryFind (fun p -> String.Equals(Path.GetFileName p, skillName, StringComparison.OrdinalIgnoreCase)) with
+                | Some caseMatch -> Some caseMatch
+                | None ->
+                    let normSkill = skillName.Normalize(Text.NormalizationForm.FormC)
 
-let private splitAfterRoot (fullPath: string) : string * string list =
-    let root = Path.GetPathRoot fullPath
+                    entries
+                    |> List.tryFind (fun p ->
+                        String.Equals(
+                            (Path.GetFileName p).Normalize(Text.NormalizationForm.FormC),
+                            normSkill,
+                            StringComparison.OrdinalIgnoreCase
+                        ))
+                    |> Option.orElse (Some candidate)
+
+let private splitRawPath (path: string) : string * string list =
+    let cleaned = stripWindowsExtendedPrefix path
+    let root = Path.GetPathRoot cleaned
 
     let rootNorm =
         if String.IsNullOrEmpty root then
@@ -200,8 +235,8 @@ let private splitAfterRoot (fullPath: string) : string * string list =
             root
 
     let remainder =
-        if String.IsNullOrEmpty root then fullPath
-        else fullPath.Substring root.Length
+        if String.IsNullOrEmpty root then cleaned
+        else cleaned.Substring root.Length
 
     let segments =
         remainder.Split(
@@ -212,37 +247,19 @@ let private splitAfterRoot (fullPath: string) : string * string list =
 
     rootNorm, segments
 
-/// Resolve symlinks along every existing component of [path] without requiring
-/// the leaf component to exist.
-let resolveRealPath (path: string) : string =
-    let rec loop (hops: int) (acc: string) (segments: string list) =
-        match segments with
-        | [] -> Path.TrimEndingDirectorySeparator acc
-        | seg :: rest ->
-            let next = Path.Combine(acc, seg)
+let private popSegment (root: string) (acc: string) : string =
+    let trimmed = Path.TrimEndingDirectorySeparator acc
 
-            match tryGetLinkTarget next with
-            | Some linkTarget when hops < 40 ->
-                let cleanedTarget = stripWindowsExtendedPrefix linkTarget
+    if String.Equals(trimmed, Path.TrimEndingDirectorySeparator root, StringComparison.Ordinal) then
+        root
+    else
+        match Path.GetDirectoryName trimmed with
+        | null
+        | "" -> root
+        | parent -> parent
 
-                let resolvedStep =
-                    if Path.IsPathRooted cleanedTarget then
-                        Path.GetFullPath cleanedTarget
-                    else
-                        Path.GetFullPath(Path.Combine(acc, cleanedTarget))
-
-                let newRoot, newSegs = splitAfterRoot resolvedStep
-                loop (hops + 1) newRoot (newSegs @ rest)
-            | _ -> loop hops next rest
-
-    let full = normalizeFullPath path
-    let root, segments = splitAfterRoot full
-    loop 0 root segments
-
-/// Canonicalize on-disk casing for each existing segment of an already
-/// symlink-resolved path. Invoked only when two paths differ solely in case.
 let private canonicalizeExistingCase (resolvedPath: string) : string =
-    let root, segments = splitAfterRoot resolvedPath
+    let root, segments = splitRawPath resolvedPath
 
     let rec loop (acc: string) (remaining: string list) =
         match remaining with
@@ -260,6 +277,69 @@ let private canonicalizeExistingCase (resolvedPath: string) : string =
 
     loop root segments
 
+let private canonicalizeLongestExistingPrefix (walkedPath: string) : string =
+    if OperatingSystem.IsWindows() then
+        canonicalizeExistingCase walkedPath
+    else
+        let rec walkUp (current: string) (tail: string list) =
+            match NativeUnix.tryRealPath current with
+            | Some realPrefix ->
+                tail
+                |> List.fold (fun acc seg -> Path.Combine(acc, seg)) realPrefix
+                |> Path.TrimEndingDirectorySeparator
+            | None ->
+                let parent = Path.GetDirectoryName current
+
+                if String.IsNullOrEmpty parent || String.Equals(parent, current, StringComparison.Ordinal) then
+                    Path.TrimEndingDirectorySeparator walkedPath
+                else
+                    walkUp parent (Path.GetFileName current :: tail)
+
+        walkUp (Path.TrimEndingDirectorySeparator walkedPath) []
+
+/// Walk raw path components from [baseDir] in filesystem order: resolve each
+/// symlink component BEFORE processing subsequent `..` segments, then
+/// canonicalize the longest existing prefix via the OS filesystem.
+let private resolveFromBase (baseDir: string) (rawPath: string) : string =
+    let cleaned = stripWindowsExtendedPrefix rawPath
+
+    let startRoot, startSegments =
+        if Path.IsPathRooted cleaned then
+            splitRawPath cleaned
+        else
+            let bRoot, bSegs = splitRawPath baseDir
+            let _, relSegs = splitRawPath cleaned
+            bRoot, bSegs @ relSegs
+
+    let rec walk (hops: int) (root: string) (acc: string) (segments: string list) =
+        match segments with
+        | [] -> Path.TrimEndingDirectorySeparator acc
+        | "." :: rest -> walk hops root acc rest
+        | ".." :: rest -> walk hops root (popSegment root acc) rest
+        | seg :: rest ->
+            let next = Path.Combine(acc, seg)
+
+            match tryGetLinkTarget next with
+            | Some linkTarget when hops < 40 ->
+                let cleanedTarget = stripWindowsExtendedPrefix linkTarget
+
+                if Path.IsPathRooted cleanedTarget then
+                    let newRoot, targetSegs = splitRawPath cleanedTarget
+                    walk (hops + 1) newRoot newRoot (targetSegs @ rest)
+                else
+                    let _, targetSegs = splitRawPath cleanedTarget
+                    walk (hops + 1) root acc (targetSegs @ rest)
+            | _ -> walk hops root next rest
+
+    walk 0 startRoot startRoot startSegments
+    |> canonicalizeLongestExistingPrefix
+
+/// Resolve symlinks, `..` hops after symlink expansion, case, and Unicode
+/// normalization along every existing component of [path], without requiring
+/// the leaf component to exist.
+let resolveRealPath (path: string) : string =
+    resolveFromBase (Directory.GetCurrentDirectory()) path
+
 let private canonicalPathsEqual (a: string) (b: string) : bool =
     if String.Equals(a, b, StringComparison.Ordinal) then
         true
@@ -268,17 +348,22 @@ let private canonicalPathsEqual (a: string) (b: string) : bool =
     else
         String.Equals(canonicalizeExistingCase a, canonicalizeExistingCase b, StringComparison.Ordinal)
 
-/// Canonical physical identity of a directory entry slot (resolving symlinks
-/// in the parent directory, without following a symlink at the leaf itself).
+/// Canonical physical identity of a directory entry slot (resolving symlinks,
+/// casing, and Unicode normalization in the parent directory, without
+/// following a symlink at the leaf itself).
 let entrySlotKey (path: string) : string =
-    let full = normalizeFullPath path
-    let parent = Path.GetDirectoryName full
-    let name = Path.GetFileName full
+    let cleaned = Path.TrimEndingDirectorySeparator(stripWindowsExtendedPrefix path)
+    let parent = Path.GetDirectoryName cleaned
+    let name = Path.GetFileName cleaned
 
-    if String.IsNullOrEmpty parent then
-        full
+    if String.IsNullOrEmpty name then
+        resolveRealPath cleaned
     else
-        let realParent = resolveRealPath parent
+        let realParent =
+            if String.IsNullOrEmpty parent then
+                resolveRealPath (Directory.GetCurrentDirectory())
+            else
+                resolveRealPath parent
 
         let actualName =
             try
@@ -291,18 +376,10 @@ let entrySlotKey (path: string) : string =
         Path.Combine(realParent, actualName)
 
 /// Resolve a symlink's [rawTarget] relative to the physical containing
-/// directory of [targetParent], then resolve symlinks along the destination.
+/// directory of [targetParent], walking symlink components before `..` hops.
 let resolveLinkDestination (targetParent: string) (rawTarget: string) : string =
-    let cleaned = stripWindowsExtendedPrefix rawTarget
-
-    let combined =
-        if Path.IsPathRooted cleaned then
-            cleaned
-        else
-            let realParent = resolveRealPath targetParent
-            Path.Combine(realParent, cleaned)
-
-    resolveRealPath combined
+    let realParent = resolveRealPath targetParent
+    resolveFromBase realParent rawTarget
 
 let isSameOrInside (candidate: string) (root: string) : bool =
     let withSep (p: string) =
@@ -323,7 +400,7 @@ let isSameOrInside (candidate: string) (root: string) : bool =
         false
 
 /// Read-only inspection of [target], without following a symlink at [target],
-/// using volume lookup semantics to detect entries whose casing differs.
+/// using volume lookup semantics to detect entries whose spelling differs.
 let inspect (target: string) : TargetEntry =
     let parent = Path.GetDirectoryName target
     let name = Path.GetFileName target
@@ -346,8 +423,9 @@ let inspect (target: string) : TargetEntry =
 let decide
     (targetParent: string)
     (targetPath: string)
-    (configuredSourceRoots: string list)
+    (protectedSourcePaths: string list)
     (selectedSourcePaths: string list)
+    (allowCopyRemoval: bool)
     (otherOwners: string list)
     (entry: TargetEntry)
     : UnsyncDecision =
@@ -376,14 +454,16 @@ let decide
         let realTarget = resolveRealPath targetPath
 
         let overlapsSource =
-            configuredSourceRoots
+            protectedSourcePaths
             |> List.map resolveRealPath
-            |> List.exists (fun srcRoot -> isSameOrInside realTarget srcRoot || isSameOrInside srcRoot realTarget)
+            |> List.exists (fun srcPath -> isSameOrInside realTarget srcPath || isSameOrInside srcPath realTarget)
 
         if overlapsSource then
             Skip IsSourceDirectory
         elif not hasSkillMd then
             Skip NotASkillDir
+        elif not allowCopyRemoval then
+            Skip CopyNotOwnedBySelectedSource
         elif List.isEmpty otherOwners then
             Remove RemovedKind.Copy
         else

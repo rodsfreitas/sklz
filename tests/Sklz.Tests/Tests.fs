@@ -399,7 +399,7 @@ let ``unsync decide covers every entry and ownership rule`` () =
         let relativeToSuper = Path.GetRelativePath(targetParent, superSkill)
         let configuredRoots = [ superRoot; dreamteamRoot ]
 
-        Assert.Equal(NotInstalled, decide targetParent targetPath configuredRoots [ superSkill ] [] Missing)
+        Assert.Equal(NotInstalled, decide targetParent targetPath configuredRoots [ superSkill ] true [] Missing)
 
         Assert.Equal(
             Remove RemovedKind.Link,
@@ -408,24 +408,26 @@ let ``unsync decide covers every entry and ownership rule`` () =
                 targetPath
                 configuredRoots
                 [ superSkill + Path.DirectorySeparatorChar.ToString() ]
+                true
                 [ "dreamteam" ]
                 (TargetEntry.Link superSkill)
         )
 
         Assert.Equal(
             Remove RemovedKind.Link,
-            decide targetParent targetPath configuredRoots [ superSkill ] [ "dreamteam" ] (TargetEntry.Link relativeToSuper)
+            decide targetParent targetPath configuredRoots [ superSkill ] true [ "dreamteam" ] (TargetEntry.Link relativeToSuper)
         )
 
-        match decide targetParent targetPath configuredRoots [ superSkill ] [ "dreamteam" ] (TargetEntry.Link otherSkill) with
+        match decide targetParent targetPath configuredRoots [ superSkill ] true [ "dreamteam" ] (TargetEntry.Link otherSkill) with
         | Skip(LinkedElsewhere resolved) -> Assert.Equal(resolveRealPath otherSkill, resolved)
         | other -> failwith $"Expected LinkedElsewhere skip, got {other}"
 
-        Assert.Equal(Remove RemovedKind.Copy, decide targetParent targetPath configuredRoots [ superSkill ] [] (RealDir true))
-        Assert.Equal(Skip(AmbiguousCopy [ "dreamteam" ]), decide targetParent targetPath configuredRoots [ superSkill ] [ "dreamteam" ] (RealDir true))
-        Assert.Equal(Skip IsSourceDirectory, decide superRoot superSkill configuredRoots [ superSkill ] [] (RealDir true))
-        Assert.Equal(Skip NotASkillDir, decide targetParent targetPath configuredRoots [ superSkill ] [] (RealDir false))
-        Assert.Equal(Skip NotADirectory, decide targetParent targetPath configuredRoots [ superSkill ] [] TargetEntry.File))
+        Assert.Equal(Remove RemovedKind.Copy, decide targetParent targetPath configuredRoots [ superSkill ] true [] (RealDir true))
+        Assert.Equal(Skip CopyNotOwnedBySelectedSource, decide targetParent targetPath configuredRoots [ superSkill ] false [] (RealDir true))
+        Assert.Equal(Skip(AmbiguousCopy [ "dreamteam" ]), decide targetParent targetPath configuredRoots [ superSkill ] true [ "dreamteam" ] (RealDir true))
+        Assert.Equal(Skip IsSourceDirectory, decide superRoot superSkill configuredRoots [ superSkill ] true [] (RealDir true))
+        Assert.Equal(Skip NotASkillDir, decide targetParent targetPath configuredRoots [ superSkill ] true [] (RealDir false))
+        Assert.Equal(Skip NotADirectory, decide targetParent targetPath configuredRoots [ superSkill ] true [] TargetEntry.File))
 
 [<Fact>]
 let ``unsync removes owned copies, valid links, and broken links without touching sources`` () =
@@ -456,7 +458,7 @@ let ``unsync removes owned copies, valid links, and broken links without touchin
 
         let checkAndApply name srcPath =
             let target = Path.Combine(targetRoot, name)
-            let decision = decide targetRoot target [ sourceRoot; otherRoot ] [ srcPath ] [] (inspect target)
+            let decision = decide targetRoot target [ sourceRoot; otherRoot ] [ srcPath ] true [] (inspect target)
 
             match apply target decision with
             | Ok() -> decision
@@ -1028,3 +1030,284 @@ let ``unsync matches target entry casing using volume semantics`` () =
             Assert.Equal("", stderr)
             Assert.Contains("alpha ← claude (removed)", stdout)
             Assert.False(Directory.Exists(Path.Combine(claudeRoot, "Alpha"))))
+
+[<Fact>]
+let ``cli unsync protects source skills reached through directory symlinks`` () =
+    withTempDir (fun root ->
+        let sourceRoot = Path.Combine(root, "sources", "work")
+        let claudeRoot = Path.Combine(root, "targets", "claude")
+        Directory.CreateDirectory sourceRoot |> ignore
+        let originalInTarget = writeSkill claudeRoot "linked-source" "---\nname: linked-source\n---\nkeep"
+        Directory.CreateSymbolicLink(Path.Combine(sourceRoot, "linked-source"), originalInTarget) |> ignore
+
+        let cfgPath = Path.Combine(root, "config.toml")
+
+        writeMultiConfig
+            cfgPath
+            [ "work", sourceRoot ]
+            claudeRoot
+            (Path.Combine(root, "targets", "codex"))
+            (Path.Combine(root, "targets", "pi"))
+            (Path.Combine(root, "targets", "agy"))
+            "copy"
+
+        let code, stdout, stderr = runCli cfgPath [| "unsync"; "--source"; "work"; "--from"; "claude" |]
+
+        Assert.Equal(0, code)
+        Assert.Equal("", stderr)
+        Assert.Contains("linked-source ← claude (skipped: is a configured source directory)", stdout)
+        Assert.Contains("keep", File.ReadAllText(Path.Combine(originalInTarget, "SKILL.md"))))
+
+[<Fact>]
+let ``cli unsync stale link discovery never authorizes deleting a copy in another target`` () =
+    withTempDir (fun root ->
+        let workRoot = Path.Combine(root, "sources", "work")
+        let claudeRoot = Path.Combine(root, "targets", "claude")
+        let codexRoot = Path.Combine(root, "targets", "codex")
+        let src = writeSkill workRoot "foo" "---\nname: foo\n---\nwork"
+        syncSkill Symlink src claudeRoot "foo" |> ignore
+        let independentCopy = writeSkill codexRoot "foo" "---\nname: foo\n---\nindependent"
+        Directory.Delete(src, recursive = true)
+
+        let cfgPath = Path.Combine(root, "config.toml")
+
+        writeMultiConfig
+            cfgPath
+            [ "work", workRoot ]
+            claudeRoot
+            codexRoot
+            (Path.Combine(root, "targets", "pi"))
+            (Path.Combine(root, "targets", "agy"))
+            "symlink"
+
+        let code, stdout, stderr = runCli cfgPath [| "unsync"; "--source"; "work"; "--from"; "claude,codex" |]
+
+        Assert.Equal(0, code)
+        Assert.Equal("", stderr)
+        Assert.Contains("foo ← claude (removed)", stdout)
+        Assert.Contains("foo ← codex (skipped: copy, no live skill in selected source)", stdout)
+        Assert.Equal(Missing, inspect (Path.Combine(claudeRoot, "foo")))
+        Assert.Contains("independent", File.ReadAllText(Path.Combine(independentCopy, "SKILL.md"))))
+
+[<Fact>]
+let ``cli unsync checks copy ownership using target volume case lookup`` () =
+    withTempDir (fun root ->
+        let probeDir = Path.Combine(root, "CaseProbe")
+        Directory.CreateDirectory probeDir |> ignore
+        let isCaseInsensitiveVolume = Directory.Exists(Path.Combine(root, "caseprobe"))
+
+        if isCaseInsensitiveVolume then
+            let workRoot = Path.Combine(root, "sources", "work")
+            let personalRoot = Path.Combine(root, "sources", "personal")
+            let claudeRoot = Path.Combine(root, "targets", "claude")
+
+            writeSkill workRoot "alpha" "---\nname: alpha\n---\nwork" |> ignore
+            writeSkill personalRoot "Alpha" "---\nname: Alpha\n---\npersonal" |> ignore
+            let installedCopy = writeSkill claudeRoot "Alpha" "---\nname: Alpha\n---\npersonal"
+
+            let cfgPath = Path.Combine(root, "config.toml")
+
+            writeMultiConfig
+                cfgPath
+                [ "work", workRoot; "personal", personalRoot ]
+                claudeRoot
+                (Path.Combine(root, "targets", "codex"))
+                (Path.Combine(root, "targets", "pi"))
+                (Path.Combine(root, "targets", "agy"))
+                "copy"
+
+            let code, stdout, stderr = runCli cfgPath [| "unsync"; "--source"; "work"; "--from"; "claude" |]
+
+            Assert.Equal(0, code)
+            Assert.Equal("", stderr)
+            Assert.Contains("alpha ← claude (skipped: copy, also in personal)", stdout)
+            Assert.Contains("personal", File.ReadAllText(Path.Combine(installedCopy, "SKILL.md"))))
+
+[<Fact>]
+let ``cli unsync protects source roots with equivalent Unicode NFC and NFD spellings`` () =
+    withTempDir (fun root ->
+        let nfcDir = Path.Combine(root, "caf\u00E9")
+        let nfdDir = Path.Combine(root, "cafe\u0301")
+        Directory.CreateDirectory nfcDir |> ignore
+        let isNormalizationInsensitive = Directory.Exists nfdDir
+
+        if isNormalizationInsensitive then
+            let native = writeSkill nfcDir "espresso" "---\nname: espresso\n---\nkeep-unicode"
+            let cfgPath = Path.Combine(root, "config.toml")
+
+            writeMultiConfig
+                cfgPath
+                [ "work", nfcDir ]
+                nfdDir
+                (Path.Combine(root, "targets", "codex"))
+                (Path.Combine(root, "targets", "pi"))
+                (Path.Combine(root, "targets", "agy"))
+                "copy"
+
+            let code, stdout, stderr = runCli cfgPath [| "unsync"; "--source"; "work"; "--from"; "claude" |]
+
+            Assert.Equal(0, code)
+            Assert.Equal("", stderr)
+            Assert.Contains("espresso ← claude (skipped: is a configured source directory)", stdout)
+            Assert.Contains("keep-unicode", File.ReadAllText(Path.Combine(native, "SKILL.md"))))
+
+[<Fact>]
+let ``unsync resolves symlink components before collapsing parent hops`` () =
+    withTempDir (fun root ->
+        let deepParent = Path.Combine(root, "nested", "deep")
+        let subDir = Path.Combine(deepParent, "sub")
+        let workRoot = Path.Combine(deepParent, "work")
+        let claudeRoot = Path.Combine(root, "targets", "claude")
+        Directory.CreateDirectory subDir |> ignore
+        Directory.CreateDirectory claudeRoot |> ignore
+
+        let selectedSkill = writeSkill workRoot "skill" "---\nname: skill\n---\nselected"
+        Directory.CreateSymbolicLink(Path.Combine(claudeRoot, "jump"), subDir) |> ignore
+        // On Unix, jump/../work/skill resolves jump -> nested/deep/sub, then .. -> nested/deep, then work/skill.
+        let skillLink = Path.Combine(claudeRoot, "skill")
+        Directory.CreateSymbolicLink(skillLink, Path.Combine("jump", "..", "work", "skill")) |> ignore
+
+        let cfgPath = Path.Combine(root, "config.toml")
+
+        writeMultiConfig
+            cfgPath
+            [ "work", workRoot ]
+            claudeRoot
+            (Path.Combine(root, "targets", "codex"))
+            (Path.Combine(root, "targets", "pi"))
+            (Path.Combine(root, "targets", "agy"))
+            "symlink"
+
+        let code, stdout, stderr = runCli cfgPath [| "unsync"; "--source"; "work"; "--from"; "claude" |]
+
+        Assert.Equal(0, code)
+        Assert.Equal("", stderr)
+        Assert.Contains("skill ← claude (removed)", stdout)
+        Assert.Equal(Missing, inspect skillLink)
+        Assert.Contains("selected", File.ReadAllText(Path.Combine(selectedSkill, "SKILL.md"))))
+
+[<Fact>]
+let ``stripWindowsExtendedPrefix preserves extended UNC roots`` () =
+    Assert.Equal(@"\\server\share\skills", stripWindowsExtendedPrefix @"\\?\UNC\server\share\skills")
+    Assert.Equal(@"\\server\share\skills", stripWindowsExtendedPrefix @"\\?\unc\server\share\skills")
+    Assert.Equal(@"C:\skills", stripWindowsExtendedPrefix @"\\?\C:\skills")
+
+[<Fact>]
+let ``cli unsync qualified name succeeds when live skill moved folders leaving a stale link`` () =
+    withTempDir (fun root ->
+        let workRoot = Path.Combine(root, "sources", "work")
+        let claudeRoot = Path.Combine(root, "targets", "claude")
+
+        let oldDir = writeSkill workRoot "old-folder" "---\nname: foo\n---\n"
+        syncSkill Symlink oldDir claudeRoot "foo" |> ignore
+        Directory.Move(oldDir, Path.Combine(workRoot, "new-folder"))
+
+        let cfgPath = Path.Combine(root, "config.toml")
+
+        writeMultiConfig
+            cfgPath
+            [ "work", workRoot ]
+            claudeRoot
+            (Path.Combine(root, "targets", "codex"))
+            (Path.Combine(root, "targets", "pi"))
+            (Path.Combine(root, "targets", "agy"))
+            "symlink"
+
+        let code, stdout, stderr = runCli cfgPath [| "unsync"; "work/foo"; "--from"; "claude" |]
+
+        Assert.Equal(0, code)
+        Assert.Equal("", stderr)
+        Assert.Contains("foo ← claude (removed)", stdout)
+        Assert.Equal(Missing, inspect (Path.Combine(claudeRoot, "foo"))))
+
+[<Fact>]
+let ``cli unsync deduplicates case-alias target parents in dry-run and handles chained symlinks`` () =
+    withTempDir (fun root ->
+        let workRoot = Path.Combine(root, "sources", "work")
+        let claudeRoot = Path.Combine(root, "targets", "Claude")
+        let codexRoot = Path.Combine(root, "targets", "codex")
+        let src = writeSkill workRoot "chained" "---\nname: chained\n---\n"
+
+        syncSkill Symlink src claudeRoot "chained" |> ignore
+        Directory.CreateDirectory codexRoot |> ignore
+        // Chained symlink: codex/chained -> claude/chained -> work/chained
+        Directory.CreateSymbolicLink(Path.Combine(codexRoot, "chained"), Path.Combine(claudeRoot, "chained")) |> ignore
+
+        let cfgPath = Path.Combine(root, "config.toml")
+
+        writeMultiConfig
+            cfgPath
+            [ "work", workRoot ]
+            claudeRoot
+            codexRoot
+            (Path.Combine(root, "targets", "pi"))
+            (Path.Combine(root, "targets", "agy"))
+            "symlink"
+
+        let dryCode, dryOut, _ =
+            runCli cfgPath [| "unsync"; "chained"; "--from"; "claude,codex"; "--dry-run" |]
+
+        Assert.Equal(0, dryCode)
+        Assert.Contains("Dry run: 2 would remove, 0 skipped, 0 not installed, 0 failed.", dryOut)
+
+        let liveCode, liveOut, _ =
+            runCli cfgPath [| "unsync"; "chained"; "--from"; "claude,codex" |]
+
+        Assert.Equal(0, liveCode)
+        Assert.Contains("Done: 2 removed, 0 skipped, 0 not installed, 0 failed.", liveOut)
+        Assert.Equal(Missing, inspect (Path.Combine(claudeRoot, "chained")))
+        Assert.Equal(Missing, inspect (Path.Combine(codexRoot, "chained")))
+
+        // Case-alias parent deduplication on case-insensitive volumes
+        let probeLower = Path.Combine(root, "targets", "claude")
+
+        if Directory.Exists probeLower then
+            syncSkill Symlink src claudeRoot "chained" |> ignore
+
+            writeMultiConfig
+                cfgPath
+                [ "work", workRoot ]
+                claudeRoot
+                probeLower
+                (Path.Combine(root, "targets", "pi"))
+                (Path.Combine(root, "targets", "agy"))
+                "symlink"
+
+            let aliasDryCode, aliasDryOut, _ =
+                runCli cfgPath [| "unsync"; "chained"; "--from"; "claude,codex"; "--dry-run" |]
+
+            Assert.Equal(0, aliasDryCode)
+            Assert.Contains("Dry run: 1 would remove, 0 skipped, 1 not installed, 0 failed.", aliasDryOut))
+
+[<Fact>]
+let ``cli unsync fails when an existing target directory cannot be enumerated`` () =
+    if not (OperatingSystem.IsWindows()) then
+        withTempDir (fun root ->
+            let workRoot = Path.Combine(root, "sources", "work")
+            let claudeRoot = Path.Combine(root, "targets", "claude")
+            Directory.CreateDirectory workRoot |> ignore
+            Directory.CreateDirectory claudeRoot |> ignore
+
+            let cfgPath = Path.Combine(root, "config.toml")
+
+            writeMultiConfig
+                cfgPath
+                [ "work", workRoot ]
+                claudeRoot
+                (Path.Combine(root, "targets", "codex"))
+                (Path.Combine(root, "targets", "pi"))
+                (Path.Combine(root, "targets", "agy"))
+                "symlink"
+
+            let originalMode = File.GetUnixFileMode claudeRoot
+
+            try
+                File.SetUnixFileMode(claudeRoot, UnixFileMode.None)
+
+                let code, _, stderr =
+                    runCli cfgPath [| "unsync"; "--source"; "work"; "--from"; "claude" |]
+
+                Assert.Equal(1, code)
+                Assert.Contains("Failed to inspect target 'claude'", stderr)
+            finally
+                File.SetUnixFileMode(claudeRoot, originalMode))
