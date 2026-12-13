@@ -58,8 +58,39 @@ let private removeEntry (path: string) =
         with :? UnauthorizedAccessException ->
             Directory.Delete path
 
+let private invalidFileNameChars = Path.GetInvalidFileNameChars() |> Set.ofArray
+
+/// Resolve [targetParent]/[skillName] only when [skillName] is a single safe
+/// folder name that stays directly inside [targetParent].
+let tryTargetPath (targetParent: string) (skillName: string) : Result<string, string> =
+    if String.IsNullOrWhiteSpace skillName then
+        Error "Skill name cannot be empty."
+    elif skillName = "." || skillName = ".." then
+        Error $"Unsafe skill name '{skillName}': must be a single folder name."
+    elif skillName.Contains '/' || skillName.Contains '\\' || Path.IsPathRooted skillName then
+        Error $"Unsafe skill name '{skillName}': must not contain path separators or be rooted."
+    elif skillName |> Seq.exists (fun c -> Set.contains c invalidFileNameChars) then
+        Error $"Unsafe skill name '{skillName}': contains invalid filename characters."
+    else
+        let normalizedParent = Path.TrimEndingDirectorySeparator(Path.GetFullPath targetParent)
+        let candidate = Path.GetFullPath(Path.Combine(normalizedParent, skillName))
+        let candidateParent = Path.GetDirectoryName candidate
+        let candidateName = Path.GetFileName candidate
+
+        if String.IsNullOrEmpty candidateParent
+           || not (String.Equals(Path.TrimEndingDirectorySeparator candidateParent, normalizedParent, StringComparison.Ordinal))
+           || not (String.Equals(candidateName, skillName, StringComparison.Ordinal)) then
+            Error $"Unsafe skill name '{skillName}': resolves outside target directory."
+        else
+            Ok candidate
+
+let private requireTargetPath (targetParent: string) (skillName: string) =
+    match tryTargetPath targetParent skillName with
+    | Ok path -> path
+    | Error msg -> invalidArg (nameof skillName) msg
+
 let private prepareTarget (targetParent: string) (skillName: string) =
-    let target = Path.Combine(targetParent, skillName)
+    let target = requireTargetPath targetParent skillName
     let outcome = if entryExists target then Overwritten else Created
 
     removeEntry target

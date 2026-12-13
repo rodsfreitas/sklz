@@ -160,6 +160,14 @@ let private resolveName
                       $"  {source.Name}/{skillName}"
                   $"Re-run with the qualified form, e.g. `sklz sync {first.Name}/{skillName} --to {targetsLabel}`." ]
 
+let private validateSkillTargetPaths (cfg: AppConfig) (targets: Target list) (skills: Skill list) : string list =
+    [ for skill in skills |> List.distinctBy (fun s -> s.Name) do
+          for target in targets do
+              match Sync.tryTargetPath (Sync.targetRoot cfg target) skill.Name with
+              | Ok _ -> ()
+              | Error msg -> yield msg ]
+    |> List.distinct
+
 /// Non-interactive sync of a batch of skills into a batch of targets. Every
 /// name is resolved first; if any one of them fails the whole batch aborts
 /// with nothing written, so a typo can never leave a half-applied sync.
@@ -190,10 +198,16 @@ let syncBatch (rawNames: string list) (useAll: bool) (targets: Target list) : in
                 |> List.choose (function Ok s -> Some s | Error _ -> None)
                 |> List.distinctBy (fun s -> s.SourcePath)
 
-            if List.isEmpty skills then
+            match validateSkillTargetPaths cfg targets skills with
+            | _ :: _ as pathErrors ->
+                for line in pathErrors do
+                    eprintfn $"{line}"
+
+                1
+            | [] when List.isEmpty skills ->
                 printfn "No skills found in any configured source."
                 0
-            else
+            | [] ->
                 // `--all` can pull the same name out of two sources; both get
                 // copied, so the later source wins at the destination.
                 if useAll then
@@ -484,18 +498,25 @@ let syncInteractive () : int =
                                 chosenKeys
                                 |> List.choose (fun k -> Map.tryFind k byKey |> Option.map (fun item -> item.Skill))
 
-                            printfn ""
+                            match validateSkillTargetPaths cfg chosenTargets chosenSkills with
+                            | _ :: _ as pathErrors ->
+                                for line in pathErrors do
+                                    eprintfn $"{line}"
 
-                            let skillCount = List.length chosenSkills
-                            let targetCount = List.length chosenTargets
-                            printfn $"Syncing {skillCount} skill(s) to {targetCount} target(s):"
+                                1
+                            | [] ->
+                                printfn ""
 
-                            // runOneSync now reports an outcome for batch summaries;
-                            // the interactive path prints per-skill lines as it goes.
-                            for skill in chosenSkills do
-                                for target in chosenTargets do
-                                    runOneSync cfg skill target |> ignore
+                                let skillCount = List.length chosenSkills
+                                let targetCount = List.length chosenTargets
+                                printfn $"Syncing {skillCount} skill(s) to {targetCount} target(s):"
 
-                            0
+                                // runOneSync now reports an outcome for batch summaries;
+                                // the interactive path prints per-skill lines as it goes.
+                                for skill in chosenSkills do
+                                    for target in chosenTargets do
+                                        runOneSync cfg skill target |> ignore
+
+                                0
 
                 chooseSkills []

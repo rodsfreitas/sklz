@@ -296,3 +296,63 @@ let ``writeDefaultConfig includes agy target`` () =
             Assert.Contains($"path = \"{defaultConfig.AgyPath}\"", text)
         finally
             Environment.SetEnvironmentVariable("SKLZ_CONFIG", previous))
+
+let private runCli (configPath: string) (argv: string array) =
+    let previousConfig = Environment.GetEnvironmentVariable "SKLZ_CONFIG"
+    let previousOut = Console.Out
+    let previousErr = Console.Error
+    use stdout = new StringWriter()
+    use stderr = new StringWriter()
+
+    try
+        Environment.SetEnvironmentVariable("SKLZ_CONFIG", configPath)
+        Console.SetOut stdout
+        Console.SetError stderr
+        let code = Sklz.Program.main argv
+        code, stdout.ToString(), stderr.ToString()
+    finally
+        Console.SetOut previousOut
+        Console.SetError previousErr
+        Environment.SetEnvironmentVariable("SKLZ_CONFIG", previousConfig)
+
+[<Theory>]
+[<InlineData("")>]
+[<InlineData("   ")>]
+[<InlineData(".")>]
+[<InlineData("..")>]
+[<InlineData("../escape")>]
+[<InlineData("nested/skill")>]
+[<InlineData("nested\\skill")>]
+[<InlineData("/tmp/abs")>]
+let ``tryTargetPath rejects unsafe skill names`` (unsafeName: string) =
+    withTempDir (fun root ->
+        let targetRoot = Path.Combine(root, "target")
+
+        match tryTargetPath targetRoot unsafeName with
+        | Error _ -> ()
+        | Ok path -> failwith $"Expected '{unsafeName}' to be rejected, got {path}")
+
+[<Fact>]
+let ``sync rejects unsafe frontmatter skill names and leaves sibling directories untouched`` () =
+    withTempDir (fun root ->
+        let sourceRoot = Path.Combine(root, "source")
+        let claudeRoot = Path.Combine(root, "targets", "claude")
+        let siblingDir = Path.Combine(root, "targets", "escape")
+        Directory.CreateDirectory siblingDir |> ignore
+        File.WriteAllText(Path.Combine(siblingDir, "keep.txt"), "keep")
+
+        writeSkill sourceRoot "evil" "---\nname: ../escape\n---\n" |> ignore
+        writeSkill sourceRoot "good" "---\nname: good\n---\n" |> ignore
+
+        let cfgPath = Path.Combine(root, "config.toml")
+        File.WriteAllText(
+            cfgPath,
+            $"[sources.work]\npath = \"{sourceRoot}\"\n\n[targets.claude]\npath = \"{claudeRoot}\"\n"
+        )
+
+        let code, _, stderr = runCli cfgPath [| "sync"; "--all"; "--to"; "claude" |]
+
+        Assert.Equal(1, code)
+        Assert.Contains("Unsafe skill name", stderr)
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(siblingDir, "keep.txt")))
+        Assert.False(Directory.Exists(Path.Combine(claudeRoot, "good"))))
