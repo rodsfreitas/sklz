@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/rodsfreitas/sklz/compare/v0.7.0...v0.8.0) (2026-12-13)
+
+
+### Features
+
+* **unsync:** add sklz unsync command ([#64](https://github.com/rodsfreitas/sklz/issues/64)) ([44b9390](https://github.com/rodsfreitas/sklz/commit/44b939067d1e746dde2b557202558768c7d8e095))
+
 ## [0.7.0](https://github.com/rodsfreitas/sklz/compare/v0.6.1...v0.7.0) (2026-12-12)
 
 
